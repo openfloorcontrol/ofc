@@ -13,6 +13,8 @@ import (
 	"text/template"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/openfloorcontrol/ofc/secret"
 )
 
 // validName matches blueprint names, which are used unescaped in URLs.
@@ -113,14 +115,14 @@ type Agent struct {
 	// ModelRef names an LLM agent's model: a name from the blueprint's
 	// models section, else an mf address. Empty means defaults.model.
 	ModelRef string `yaml:"model,omitempty"`
-	// Endpoint, Model (the provider's model ID) and APIKey are the
-	// resolved model, and ModelSource says where it came from. Load
-	// sets them from ModelRef.
-	Endpoint    string `yaml:"-"`
-	Model       string `yaml:"-"`
-	APIKey      string `yaml:"-"`
-	ModelSource string `yaml:"-"`
-	Vision      bool   `yaml:"-"` // the model takes images (models.<name>.vision)
+	// Endpoint, Model (the provider's model ID) and Key are the resolved
+	// model, and ModelSource says where it came from. Load sets them
+	// from ModelRef. Key is fetched for every request.
+	Endpoint    string        `yaml:"-"`
+	Model       string        `yaml:"-"`
+	Key         secret.Source `yaml:"-"`
+	ModelSource string        `yaml:"-"`
+	Vision      bool          `yaml:"-"` // the model takes images (models.<name>.vision)
 
 	Command string            `yaml:"command"` // ACP: command to launch agent
 	Args    []string          `yaml:"args"`    // ACP: args for the command
@@ -165,6 +167,9 @@ type ModelDef struct {
 	Endpoint string `yaml:"endpoint"`          // OpenAI-compatible API base URL
 	Model    string `yaml:"model"`             // the provider's model ID
 	APIKey   string `yaml:"api_key,omitempty"` // supports ${VAR} env expansion
+	// APIKeyCommand, in place of APIKey, is an argv (run without a shell)
+	// that prints the key; it runs before every request.
+	APIKeyCommand []string `yaml:"api_key_command,omitempty"`
 	// Vision says the model takes images. Agents on a model without it
 	// get a note in place of each image.
 	Vision bool `yaml:"vision,omitempty"`
@@ -236,12 +241,12 @@ type FloorControl struct {
 	// back to the user, and may add to it or pass; empty: the user gets it.
 	FollowupAgent string `yaml:"followup_agent,omitempty"`
 
-	// Endpoint, Model, APIKey and ModelSource are the resolved model; Load
+	// Endpoint, Model, Key and ModelSource are the resolved model; Load
 	// sets them from ModelRef.
-	Endpoint    string `yaml:"-"`
-	Model       string `yaml:"-"`
-	APIKey      string `yaml:"-"`
-	ModelSource string `yaml:"-"`
+	Endpoint    string        `yaml:"-"`
+	Model       string        `yaml:"-"`
+	Key         secret.Source `yaml:"-"`
+	ModelSource string        `yaml:"-"`
 }
 
 // DefaultFloorControlHistory is how many messages the floor control

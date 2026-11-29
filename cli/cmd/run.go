@@ -24,6 +24,7 @@ import (
 	"github.com/openfloorcontrol/ofc/floor/floorcontrol"
 	"github.com/openfloorcontrol/ofc/api"
 	"github.com/openfloorcontrol/ofc/frontend"
+	"github.com/openfloorcontrol/ofc/secret"
 	"github.com/openfloorcontrol/ofc/webui"
 	"github.com/spf13/cobra"
 )
@@ -46,12 +47,35 @@ func attachAPIServer(f *floor.Floor) {
 	f.APIServer = srv
 }
 
+// tokenSource is the API token from --token or --token-command (a
+// command line run by `sh -c` each time the token is fetched), or nil
+// when neither is set.
+func tokenSource() (secret.Source, error) {
+	if apiToken != "" && tokenCommand != "" {
+		return nil, fmt.Errorf("--token and --token-command are both set; keep one")
+	}
+	if tokenCommand != "" {
+		return secret.ShellCommand(tokenCommand), nil
+	}
+	return secret.Static(apiToken), nil
+}
+
 // startWebServer starts srv (from api.New) with the web UI on
-// --bind:--port and prints the UI's URL. It requires a Bearer token:
-// --token if set (stable across restarts, for clients like `ofc run
-// --remote`), otherwise a random one.
+// --bind:--port and prints the UI's URL. It requires a Bearer token,
+// fetched once at startup: --token or --token-command if set (stable
+// across restarts, for clients like `ofc run --remote`), otherwise a
+// random one.
 func startWebServer(srv *api.Server) *api.Server {
-	token := apiToken
+	src, err := tokenSource()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+	token, err := src.Get(context.Background())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: token: %v\n", err)
+		os.Exit(1)
+	}
 	if token == "" {
 		token = api.GenerateToken()
 	}
@@ -108,6 +132,7 @@ var (
 	remoteURL      string
 	dbDSN          string
 	apiToken       string
+	tokenCommand   string
 	acpIdleTimeout time.Duration
 	deployVersion  string
 
@@ -220,18 +245,21 @@ func runRemote(initialPrompt frontend.Prompt) {
 
 // openRemoteSession connects to the server named by --remote. The URL
 // may carry ?token=, ?floor= and ?session= (as printed by `ofc run
-// --web`); the token otherwise comes from --token, the session from
-// --session. Without a floor, the server's only floor is used; without
-// a session, a new one is started.
+// --web`); the token otherwise comes from --token or --token-command
+// (fetched for every request), the session from --session. Without a
+// floor, the server's only floor is used; without a session, a new one
+// is started.
 func openRemoteSession() (frontend.SessionClient, error) {
 	u, err := url.Parse(remoteURL)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return nil, fmt.Errorf("--remote needs a URL like https://host:port, got %q", remoteURL)
 	}
 	q := u.Query()
-	token := q.Get("token")
-	if token == "" {
-		token = apiToken
+	token := secret.Static(q.Get("token"))
+	if token == nil {
+		if token, err = tokenSource(); err != nil {
+			return nil, err
+		}
 	}
 	sid := q.Get("session")
 	if sid == "" {
@@ -389,8 +417,9 @@ func init() {
 	fs.BoolVar(&useJSON, "json", false, "Output events as JSONL to stdout")
 	fs.StringArrayVar(&attachImages, "attach", nil, "Image file to attach to the prompt (repeatable; CLI and --json)")
 	fs.StringVar(&sessionID, "session", "", "Session UUID to resume (default: generate a new one)")
-	fs.StringVar(&remoteURL, "remote", "", "Use a session on a running \"ofc run --web\" server at this URL (token from ?token= or --token) instead of a local floor")
+	fs.StringVar(&remoteURL, "remote", "", "Use a session on a running \"ofc run --web\" server at this URL (token from ?token=, --token or --token-command) instead of a local floor")
 	fs.StringVar(&apiToken, "token", "", "API token for --web (default: a random one) and for --remote")
+	fs.StringVar(&tokenCommand, "token-command", "", "Command line (run by sh -c) printing the API token, in place of --token: run once at startup for --web, before every request for --remote")
 	fs.DurationVar(&acpIdleTimeout, "acp-idle-timeout", 0, "Close an ACP agent's subprocess after it is idle this long (e.g. 15m); 0 keeps it until its session closes")
 	fs.StringVar(&deployVersion, "deploy-version", "", "Version reported as \"version\" by GET /api/health, e.g. the commit of the deployed blueprint")
 	addStoreFlags(fs)

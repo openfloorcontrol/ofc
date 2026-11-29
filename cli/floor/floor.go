@@ -541,7 +541,7 @@ func (f *Floor) RemoveAgent(id string) error {
 // for ACP) take effect on the agent record but NOT on an already-running
 // ACP subprocess. To rebuild the subprocess, callers must
 // RemoveAgent + AddAgent. Hot-reloadable changes (Prompt, Model,
-// Temperature, Endpoint, APIKey, Activation, ToolContext) take effect on
+// Temperature, Endpoint, Key, Activation, ToolContext) take effect on
 // the next agent turn — LLMAgent and ACPAgent read these fresh each Run.
 func (f *Floor) UpdateAgent(id string, mutator func(*blueprint.Agent)) error {
 	f.mu.Lock()

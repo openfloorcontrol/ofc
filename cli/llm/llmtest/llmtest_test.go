@@ -1,12 +1,16 @@
 package llmtest_test
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/openfloorcontrol/ofc/llm"
 	"github.com/openfloorcontrol/ofc/llm/llmtest"
+	"github.com/openfloorcontrol/ofc/secret"
 )
 
 // newServer wires a scripted mock behind an httptest server and returns a
@@ -16,7 +20,7 @@ func newServer(t *testing.T, apiKey string, rs ...llmtest.Response) (*llmtest.Mo
 	mock := llmtest.New().Script(rs...)
 	srv := httptest.NewServer(mock)
 	t.Cleanup(srv.Close)
-	return mock, llm.NewClient(srv.URL+"/v1", apiKey)
+	return mock, llm.NewClient(srv.URL+"/v1", secret.Static(apiKey))
 }
 
 func TestStreamsContent(t *testing.T) {
@@ -188,6 +192,41 @@ func TestNoAPIKeyMeansNoAuthHeader(t *testing.T) {
 	}
 	if got := mock.Requests()[0].Authorization; got != "" {
 		t.Errorf("Authorization = %q, want it absent", got)
+	}
+}
+
+// The key is fetched before every request, so a rotating token is never
+// held past the request it was fetched for.
+func TestKeyFetchedPerRequest(t *testing.T) {
+	mock, client := newServer(t, "", llmtest.Response{Content: "a"}, llmtest.Response{Content: "b"})
+	n := 0
+	client.Key = func(context.Context) (string, error) {
+		n++
+		return fmt.Sprintf("tok-%d", n), nil
+	}
+
+	for range 2 {
+		if _, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, 0.7, nil, llm.StreamHandler{}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	reqs := mock.Requests()
+	if reqs[0].Authorization != "Bearer tok-1" || reqs[1].Authorization != "Bearer tok-2" {
+		t.Errorf("Authorization = %q, %q; want tok-1, tok-2", reqs[0].Authorization, reqs[1].Authorization)
+	}
+}
+
+// A failing key source fails the call before anything is sent.
+func TestKeyErrorFailsCall(t *testing.T) {
+	mock, client := newServer(t, "", llmtest.Response{Content: "ok"})
+	client.Key = func(context.Context) (string, error) { return "", errors.New("vault locked") }
+
+	_, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, 0.7, nil, llm.StreamHandler{})
+	if err == nil || !strings.Contains(err.Error(), "vault locked") {
+		t.Errorf("err = %v; want the key error", err)
+	}
+	if len(mock.Requests()) != 0 {
+		t.Error("no request should reach the server")
 	}
 }
 

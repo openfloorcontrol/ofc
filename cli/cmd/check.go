@@ -10,6 +10,7 @@ import (
 	"github.com/openfloorcontrol/ofc/blueprint"
 	"github.com/openfloorcontrol/ofc/floor"
 	"github.com/openfloorcontrol/ofc/llm"
+	"github.com/openfloorcontrol/ofc/secret"
 	"github.com/spf13/cobra"
 )
 
@@ -42,7 +43,7 @@ var checkPingCmd = &cobra.Command{
 		}
 		anyFail := false
 		for _, t := range targets {
-			models, err := llm.NewClient(t.Endpoint, t.APIKey).ListModels()
+			models, err := llm.NewClient(t.Endpoint, t.Key).ListModels()
 			if err != nil {
 				anyFail = true
 				fmt.Printf("%s\n  endpoint: %s\n  FAIL: %v\n", t.Label, t.Endpoint, err)
@@ -80,7 +81,7 @@ var checkModelsCmd = &cobra.Command{
 				fmt.Println()
 			}
 			fmt.Printf("%s (%s)\n", t.Label, t.Endpoint)
-			models, err := llm.NewClient(t.Endpoint, t.APIKey).ListModels()
+			models, err := llm.NewClient(t.Endpoint, t.Key).ListModels()
 			if err != nil {
 				anyFail = true
 				fmt.Printf("  FAIL: %v\n", err)
@@ -149,7 +150,7 @@ only, no system prompt is sent.`,
 		}
 		messages = append(messages, user)
 
-		client := llm.NewClient(t.Endpoint, t.APIKey)
+		client := llm.NewClient(t.Endpoint, t.Key)
 		_, err = client.ChatStream(t.Model, messages, t.Temperature, nil, llm.StreamHandler{
 			OnToken: func(s string) { fmt.Print(s) },
 		})
@@ -164,7 +165,7 @@ only, no system prompt is sent.`,
 type target struct {
 	Label        string  // "@agent" or "endpoint" for display
 	Endpoint     string
-	APIKey       string
+	Key          secret.Source
 	Model        string
 	SystemPrompt string  // agent prompt (empty for raw endpoint)
 	Temperature  float64
@@ -185,7 +186,7 @@ func resolveTargets(agentRef string) ([]target, error) {
 		return []target{{
 			Label:       checkEndpoint,
 			Endpoint:    strings.TrimSuffix(checkEndpoint, "/"),
-			APIKey:      checkKey,
+			Key:         secret.Static(checkKey),
 			Model:       checkModel,
 			Temperature: 0.7,
 		}}, nil
@@ -231,9 +232,9 @@ func targetFromAgent(a *blueprint.Agent) target {
 	if checkEndpoint != "" {
 		endpoint = checkEndpoint
 	}
-	apiKey := a.APIKey
+	key := a.Key
 	if checkKey != "" {
-		apiKey = checkKey
+		key = secret.Static(checkKey)
 	}
 	model := a.Model
 	if checkModel != "" {
@@ -246,7 +247,7 @@ func targetFromAgent(a *blueprint.Agent) target {
 	return target{
 		Label:        a.ID,
 		Endpoint:     strings.TrimSuffix(endpoint, "/"),
-		APIKey:       apiKey,
+		Key:          key,
 		Model:        model,
 		SystemPrompt: systemPrompt,
 		Temperature:  a.Temperature,

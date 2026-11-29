@@ -32,7 +32,7 @@ func (a *LLMAgent) AgentID() string { return a.agent.ID }
 // Run executes one LLM agent turn: build context, call LLM, handle tool calls,
 // post results to the bound room. Blocks until complete.
 func (a *LLMAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
-	client := llmsdk.NewClient(a.agent.Endpoint, a.agent.APIKey)
+	client := llmsdk.NewClient(a.agent.Endpoint, a.agent.Key)
 	client.Thinking = thinkingConfig(a.agent)
 	messages, err := a.buildContext(turn)
 	if err != nil {

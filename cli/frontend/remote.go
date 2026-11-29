@@ -12,13 +12,14 @@ import (
 	"strings"
 
 	"github.com/openfloorcontrol/ofc/floor"
+	"github.com/openfloorcontrol/ofc/secret"
 )
 
 // RemoteSession is a SessionClient for a session on an ofc web server
 // (`ofc run --web`), reached through its HTTP API.
 type RemoteSession struct {
-	base   string // e.g. https://host:port
-	token  string
+	base   string        // e.g. https://host:port
+	token  secret.Source // fetched for every request; nil: none
 	floor  string
 	id     string
 	info   FloorInfo
@@ -29,9 +30,9 @@ type RemoteSession struct {
 
 // NewRemoteSession connects to floor floorID on the server at base. With
 // floorID empty, the server must serve exactly one floor, which is used.
-// With sessionID empty, it starts a new session there. token is sent as
-// a Bearer token.
-func NewRemoteSession(base, token, floorID, sessionID string) (*RemoteSession, error) {
+// With sessionID empty, it starts a new session there. token is fetched
+// for every request and sent as a Bearer token.
+func NewRemoteSession(base string, token secret.Source, floorID, sessionID string) (*RemoteSession, error) {
 	r := &RemoteSession{base: strings.TrimSuffix(base, "/"), token: token, floor: floorID, id: sessionID}
 
 	if r.floor == "" {
@@ -218,8 +219,12 @@ func (r *RemoteSession) request(ctx context.Context, method, path string, body [
 	if body != nil {
 		req.Header.Set("Content-Type", contentType)
 	}
-	if r.token != "" {
-		req.Header.Set("Authorization", "Bearer "+r.token)
+	token, err := r.token.Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("token: %w", err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

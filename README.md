@@ -160,12 +160,13 @@ ofc version                         Print version info
 | `--bind <addr>` | Address the web UI listens on (default: `127.0.0.1`; `0.0.0.0` for all interfaces) |
 | `--hostname <url>` | External URL for the printed web link (e.g. `https://ofc.example.com`) |
 | `--token <token>` | API token for `--web` (default: a random one) and for `--remote` |
+| `--token-command <cmd>` | In place of `--token`, a command line (run by `sh -c`) that prints the token, e.g. `pass show ofc/token`: run once at startup for `--web`, before every request for `--remote` |
 | `--db <dsn>` | Postgres DSN for session storage (default: JSONL files) |
 | `--sessions-dir <dir>` | Directory of JSONL session files (default: `~/.ofc/sessions`) |
 | `--deploy-version <v>` | Version reported by `GET /api/health`, e.g. the commit of the deployed blueprint |
 | `--acp-idle-timeout <d>` | Close an ACP agent's subprocess after it is idle this long (e.g. `15m`); its next turn resumes the session. `0` keeps it until the session closes |
 | `--oauth-dir`, `--oauth-callback`, `--oauth-callback-port` | OAuth furniture: token directory and consent callback (see `ofc auth --help`) |
-| `--remote <url>` | Run against a session on an `ofc run --web` server instead of a local floor (CLI or `--json`). The URL may carry `?token=` and `?session=`; otherwise the token comes from `--token` and the session from `--session`, or a new one is started |
+| `--remote <url>` | Run against a session on an `ofc run --web` server instead of a local floor (CLI or `--json`). The URL may carry `?token=` and `?session=`; otherwise the token comes from `--token` or `--token-command` and the session from `--session`, or a new one is started |
 
 ### Settings
 
@@ -206,7 +207,7 @@ Launch with `ofc run --web` to open a browser-based interface:
 - **Image attachments** — paste, drop or pick images (📎) to send with a message
 - **Responsive design** — works on desktop and mobile
 - **Sessions** — each tab works in its own session (`?session=<id>`); `?sessions` lists and switches them
-- **Auth** — a Bearer token: `--token` if set (stable across restarts), otherwise random; the printed URL carries it as `?token=`. It opens the whole API, including every furniture's MCP endpoint (`/api/v1/floors/<floor>/mcp/<furniture>/`); each ACP agent gets its own token that opens only the MCP endpoints of the furniture it lists
+- **Auth** — a Bearer token: `--token` or `--token-command` if set (stable across restarts), otherwise random; the printed URL carries it as `?token=`. It opens the whole API, including every furniture's MCP endpoint (`/api/v1/floors/<floor>/mcp/<furniture>/`); each ACP agent gets its own token that opens only the MCP endpoints of the furniture it lists
 
 Other ofc processes can work in the server's sessions with `--remote`, e.g. a scheduled prompt whose session you open in the browser later:
 

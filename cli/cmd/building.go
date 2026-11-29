@@ -45,6 +45,7 @@ func init() {
 	fs.StringVar(&bindAddr, "bind", "127.0.0.1", "Address the web UI listens on (0.0.0.0 for all interfaces)")
 	fs.StringVar(&webHostname, "hostname", "", "External URL for web UI (e.g. https://myhost.dev), overrides localhost in printed URL")
 	fs.StringVar(&apiToken, "token", "", "API token (default: a random one)")
+	fs.StringVar(&tokenCommand, "token-command", "", "Command line (run by sh -c) printing the API token, in place of --token; run once at startup")
 	fs.DurationVar(&floorIdleTimeout, "idle-timeout", 30*time.Minute, "Stop a floor after it is idle this long; 0 keeps floors running")
 	fs.DurationVar(&acpIdleTimeout, "acp-idle-timeout", 0, "Close an ACP agent's subprocess after it is idle this long (e.g. 15m); 0 keeps it until its session closes")
 	fs.StringVar(&deployVersion, "deploy-version", "", "Version reported as \"version\" by GET /api/health")

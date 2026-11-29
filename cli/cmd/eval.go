@@ -8,6 +8,7 @@ import (
 
 	"github.com/openfloorcontrol/ofc/blueprint"
 	"github.com/openfloorcontrol/ofc/eval"
+	"github.com/openfloorcontrol/ofc/secret"
 	"github.com/spf13/cobra"
 )
 
@@ -77,7 +78,7 @@ func resolveEvalConfig() (*blueprint.Blueprint, string, error) {
 					Type:        "llm",
 					Endpoint:    evalEndpoint,
 					Model:       evalModel,
-					APIKey:      evalAPIKey,
+					Key:         secret.Static(evalAPIKey),
 					Temperature: 0.3,
 					Activation:  "mention",
 					ToolContext: "full",
