@@ -1,6 +1,7 @@
 package blueprint
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/mikiobraun/mf/registry"
@@ -49,7 +50,12 @@ func (r *modelResolver) resolve(ref string) (ResolvedModel, error) {
 	if err != nil {
 		return ResolvedModel{}, fmt.Errorf("model %q is not in the blueprint's models, and mf: %w", ref, err)
 	}
-	key, _ := m.Key(r.store)
+	// A missing key is not an error (a local endpoint may need none); a
+	// failing mf key command is.
+	key, _, err := m.Key(context.Background(), r.store)
+	if err != nil {
+		return ResolvedModel{}, fmt.Errorf("model %q: %w", ref, err)
+	}
 	return ResolvedModel{
 		Endpoint: m.Endpoint.URL, Model: m.ModelID, APIKey: key, Vision: m.Vision,
 		Source: fmt.Sprintf("%s (mf) → %s/%s", ref, m.Endpoint.Name, m.ModelID),
