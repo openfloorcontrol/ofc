@@ -10,11 +10,11 @@ import (
 
 // ResolvedModel is where a model reference leads.
 type ResolvedModel struct {
-	Endpoint string // OpenAI-compatible API base URL
-	Model    string // the provider's model ID
+	Endpoint string        // OpenAI-compatible API base URL
+	Model    string        // the provider's model ID
 	Key      secret.Source // fetched for every request; nil: no key
 	Source   string        // where it came from, for display
-	Vision   bool   // takes images: the blueprint model's or mf entry's vision
+	Vision   bool          // takes images: the blueprint model's or mf entry's vision
 }
 
 // ResolveModel resolves a model reference: a name from the blueprint's
@@ -59,7 +59,7 @@ func (r *modelResolver) resolve(ref string) (ResolvedModel, error) {
 	// mf fetches a configured one, running its key command, on every call.
 	var key secret.Source
 	if src, ok := m.KeySource(r.store); ok {
-		key = src.Fetch
+		key = secret.Quiet(src.FetchWith)
 	}
 	return ResolvedModel{
 		Endpoint: m.Endpoint.URL, Model: m.ModelID, Key: key, Vision: m.Vision,
@@ -67,7 +67,7 @@ func (r *modelResolver) resolve(ref string) (ResolvedModel, error) {
 	}, nil
 }
 
-// resolveModels sets each LLM agent's Endpoint, Model, APIKey and
+// resolveModels sets each LLM agent's Endpoint, Model, Key and
 // ModelSource from its model reference (model:, else defaults.model),
 // and the same for floor_control's model. An agent without a reference
 // keeps an empty model.

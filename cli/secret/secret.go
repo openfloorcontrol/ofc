@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 )
@@ -33,24 +34,37 @@ func Static(value string) Source {
 
 // Command is a Source that runs argv, without a shell, every time it is
 // called; the first line of its stdout, trimmed, is the secret. A helper
-// handing out short-lived tokens does its own caching. The command gets
-// no stdin, and its stderr goes into the error when it fails, so it never
-// writes into ofc's terminal.
+// handing out short-lived tokens does its own caching. The command runs
+// Quiet.
 func Command(argv []string) Source {
-	return func(ctx context.Context) (string, error) {
+	return Quiet(func(ctx context.Context, stdin io.Reader, stderr io.Writer) (string, error) {
 		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-		var stdout, stderr bytes.Buffer
-		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		var stdout bytes.Buffer
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, &stdout, stderr
 		if err := cmd.Run(); err != nil {
-			if msg := strings.TrimSpace(stderr.String()); msg != "" {
-				return "", fmt.Errorf("command %q: %w: %s", strings.Join(argv, " "), err, msg)
-			}
 			return "", fmt.Errorf("command %q: %w", strings.Join(argv, " "), err)
 		}
 		line, _, _ := strings.Cut(stdout.String(), "\n")
 		value := strings.TrimSpace(line)
 		if value == "" {
 			return "", fmt.Errorf("command %q printed nothing on its first line", strings.Join(argv, " "))
+		}
+		return value, nil
+	})
+}
+
+// Quiet is a Source from a fetch that runs a command with the given
+// stdin and stderr. The command gets no stdin, and its stderr goes into
+// the error when the fetch fails, so it never writes into ofc's terminal.
+func Quiet(fetch func(ctx context.Context, stdin io.Reader, stderr io.Writer) (string, error)) Source {
+	return func(ctx context.Context) (string, error) {
+		var stderr bytes.Buffer
+		value, err := fetch(ctx, nil, &stderr)
+		if err != nil {
+			if msg := strings.TrimSpace(stderr.String()); msg != "" {
+				return "", fmt.Errorf("%w: %s", err, msg)
+			}
+			return "", err
 		}
 		return value, nil
 	}

@@ -171,7 +171,8 @@ the agent's error. A model sets `api_key` or `api_key_command`, not both.
 A name that isn't in `models:` is an mf address — an alias, `endpoint/model`,
 or `@tag` — resolved in mf's registry (`$MF_CONFIG_DIR`, else `~/.config/mf`),
 with the key from `MF_KEY_<ENDPOINT>` or mf's secrets, which can also be a
-command; ofc fetches it before every request too. ofc reads the registry
+command. ofc fetches it before every request and runs such a command like an
+`api_key_command`: no stdin, its stderr in the error. ofc reads the registry
 only when a blueprint uses it, so a blueprint with its own models needs no mf.
 A name that resolves nowhere stops the floor from starting.
 

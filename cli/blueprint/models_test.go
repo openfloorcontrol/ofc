@@ -178,8 +178,8 @@ agents:
 	}
 }
 
-// An mf key command runs on every fetch; a failing one fails that fetch,
-// and the blueprint still loads.
+// An mf key command runs on every fetch; a failing one fails that fetch
+// with its stderr in the error, and the blueprint still loads.
 func TestMFKeyCommandRunsPerFetch(t *testing.T) {
 	withMFRegistry(t)
 	dir := os.Getenv("MF_CONFIG_DIR")
@@ -192,7 +192,7 @@ command  = ['sh', '-c', '`+cmd+`']
 [[secret]]
 endpoint = 'gw'
 model    = 'smart'
-command  = ['false']
+command  = ['sh', '-c', 'echo vault locked >&2; exit 1']
 `), 0o600)
 	bp, err := loadBlueprint(t, "name: t\nagents:\n  - id: \"@a\"\n    model: fast\n  - id: \"@b\"\n    model: smart\n")
 	if err != nil {
@@ -202,8 +202,8 @@ command  = ['false']
 	if a, b := fetchKey(t, key), fetchKey(t, key); a != "tok-1" || b != "tok-2" {
 		t.Errorf("keys = %q, %q; want tok-1, tok-2", a, b)
 	}
-	if _, err := bp.Agents[1].Key.Get(context.Background()); err == nil {
-		t.Error("smart's failing key command should fail the fetch")
+	if _, err := bp.Agents[1].Key.Get(context.Background()); err == nil || !strings.Contains(err.Error(), "vault locked") {
+		t.Errorf("err = %v; want smart's failing key command with its stderr", err)
 	}
 }
 
