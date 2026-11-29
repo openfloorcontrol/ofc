@@ -1,18 +1,19 @@
 package blueprint
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/mikiobraun/mf/registry"
+
+	"github.com/openfloorcontrol/ofc/secret"
 )
 
 // ResolvedModel is where a model reference leads.
 type ResolvedModel struct {
 	Endpoint string // OpenAI-compatible API base URL
 	Model    string // the provider's model ID
-	APIKey   string
-	Source   string // where it came from, for display
+	Key      secret.Source // fetched for every request; nil: no key
+	Source   string        // where it came from, for display
 	Vision   bool   // takes images: the blueprint model's or mf entry's vision
 }
 
@@ -32,8 +33,12 @@ type modelResolver struct {
 
 func (r *modelResolver) resolve(ref string) (ResolvedModel, error) {
 	if def, ok := r.bp.Models[ref]; ok {
+		key := secret.Static(def.APIKey)
+		if len(def.APIKeyCommand) > 0 {
+			key = secret.Command(def.APIKeyCommand)
+		}
 		return ResolvedModel{
-			Endpoint: def.Endpoint, Model: def.Model, APIKey: def.APIKey, Vision: def.Vision,
+			Endpoint: def.Endpoint, Model: def.Model, Key: key, Vision: def.Vision,
 			Source: fmt.Sprintf("%s (blueprint) → %s", ref, def.Model),
 		}, nil
 	}
@@ -50,14 +55,14 @@ func (r *modelResolver) resolve(ref string) (ResolvedModel, error) {
 	if err != nil {
 		return ResolvedModel{}, fmt.Errorf("model %q is not in the blueprint's models, and mf: %w", ref, err)
 	}
-	// A missing key is not an error (a local endpoint may need none); a
-	// failing mf key command is.
-	key, _, err := m.Key(context.Background(), r.store)
-	if err != nil {
-		return ResolvedModel{}, fmt.Errorf("model %q: %w", ref, err)
+	// No key configured means no key (a local endpoint may need none).
+	// mf fetches a configured one, running its key command, on every call.
+	var key secret.Source
+	if src, ok := m.KeySource(r.store); ok {
+		key = src.Fetch
 	}
 	return ResolvedModel{
-		Endpoint: m.Endpoint.URL, Model: m.ModelID, APIKey: key, Vision: m.Vision,
+		Endpoint: m.Endpoint.URL, Model: m.ModelID, Key: key, Vision: m.Vision,
 		Source: fmt.Sprintf("%s (mf) → %s/%s", ref, m.Endpoint.Name, m.ModelID),
 	}, nil
 }
@@ -70,6 +75,12 @@ func resolveModels(bp *Blueprint) error {
 	for name, def := range bp.Models {
 		if def.Endpoint == "" || def.Model == "" {
 			return fmt.Errorf("models: %s needs endpoint and model", name)
+		}
+		if def.APIKey != "" && len(def.APIKeyCommand) > 0 {
+			return fmt.Errorf("models: %s sets both api_key and api_key_command; keep one", name)
+		}
+		if len(def.APIKeyCommand) > 0 && def.APIKeyCommand[0] == "" {
+			return fmt.Errorf("models: %s has an empty api_key_command", name)
 		}
 	}
 
@@ -93,7 +104,7 @@ func resolveModels(bp *Blueprint) error {
 		if err != nil {
 			return fmt.Errorf("agent %s: %w", a.ID, err)
 		}
-		a.Endpoint, a.Model, a.APIKey, a.ModelSource, a.Vision = m.Endpoint, m.Model, m.APIKey, m.Source, m.Vision
+		a.Endpoint, a.Model, a.Key, a.ModelSource, a.Vision = m.Endpoint, m.Model, m.Key, m.Source, m.Vision
 	}
 
 	if fc := &bp.FloorControl; fc.ModelRef != "" {
@@ -101,7 +112,7 @@ func resolveModels(bp *Blueprint) error {
 		if err != nil {
 			return fmt.Errorf("floor_control: %w", err)
 		}
-		fc.Endpoint, fc.Model, fc.APIKey, fc.ModelSource = m.Endpoint, m.Model, m.APIKey, m.Source
+		fc.Endpoint, fc.Model, fc.Key, fc.ModelSource = m.Endpoint, m.Model, m.Key, m.Source
 	}
 	return nil
 }

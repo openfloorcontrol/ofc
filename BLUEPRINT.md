@@ -151,9 +151,27 @@ provider's `model` ID and, for hosted endpoints, an `api_key`, sent as
 [Environment variables](#environment-variables). With no key the header is
 omitted, which is what lets local endpoints like Ollama work.
 
+In place of `api_key`, `api_key_command` is a command that prints the key,
+for keys kept in a secret store or tokens that rotate:
+
+```yaml
+models:
+  openai:
+    endpoint: https://api.openai.com/v1
+    model: gpt-4o
+    api_key_command: ["pass", "show", "llm/openai"]
+```
+
+It is an argv, run without a shell (wrap it in `sh -c` for pipes). It runs
+before every request, so a helper handing out short-lived tokens does its
+own caching. The first line of its output,
+trimmed, is the key. It gets no stdin; when it fails, its stderr is part of
+the agent's error. A model sets `api_key` or `api_key_command`, not both.
+
 A name that isn't in `models:` is an mf address — an alias, `endpoint/model`,
 or `@tag` — resolved in mf's registry (`$MF_CONFIG_DIR`, else `~/.config/mf`),
-with the key from `MF_KEY_<ENDPOINT>` or mf's secrets. ofc reads the registry
+with the key from `MF_KEY_<ENDPOINT>` or mf's secrets, which can also be a
+command; ofc fetches it before every request too. ofc reads the registry
 only when a blueprint uses it, so a blueprint with its own models needs no mf.
 A name that resolves nowhere stops the floor from starting.
 

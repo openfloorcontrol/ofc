@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/openfloorcontrol/ofc/secret"
 )
 
 // Message represents a chat message
@@ -136,18 +138,32 @@ type StreamHandler struct {
 // Client is an OpenAI-compatible API client
 type Client struct {
 	Endpoint string
-	APIKey   string
+	// Key is fetched before every request; nil sends no Authorization
+	// header.
+	Key secret.Source
 
 	// Thinking controls reasoning separation. The zero value means auto.
 	Thinking Thinking
 }
 
 // NewClient creates a new LLM client
-func NewClient(endpoint, apiKey string) *Client {
+func NewClient(endpoint string, key secret.Source) *Client {
 	return &Client{
 		Endpoint: strings.TrimSuffix(endpoint, "/"),
-		APIKey:   apiKey,
+		Key:      key,
 	}
+}
+
+// authorize sets the Bearer header from a freshly fetched key.
+func (c *Client) authorize(req *http.Request) error {
+	key, err := c.Key.Get(req.Context())
+	if err != nil {
+		return fmt.Errorf("api key: %w", err)
+	}
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	return nil
 }
 
 // Model is one entry from the /models listing.
@@ -164,8 +180,8 @@ func (c *Client) ListModels() ([]Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.APIKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+c.APIKey)
+	if err := c.authorize(httpReq); err != nil {
+		return nil, err
 	}
 
 	resp, err := http.DefaultClient.Do(httpReq)
@@ -209,8 +225,8 @@ func (c *Client) ChatStream(model string, messages []Message, temperature float6
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
-	if c.APIKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+c.APIKey)
+	if err := c.authorize(httpReq); err != nil {
+		return nil, err
 	}
 
 	resp, err := http.DefaultClient.Do(httpReq)

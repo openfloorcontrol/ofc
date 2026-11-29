@@ -42,7 +42,7 @@ func New(fc blueprint.FloorControl) *Addresser {
 		history = blueprint.DefaultFloorControlHistory
 	}
 	return &Addresser{
-		client:  llmsdk.NewClient(fc.Endpoint, fc.APIKey),
+		client:  llmsdk.NewClient(fc.Endpoint, fc.Key),
 		model:   fc.Model,
 		history: history,
 		retries: fc.Retries,

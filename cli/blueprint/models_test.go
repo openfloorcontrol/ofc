@@ -1,10 +1,13 @@
 package blueprint
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/openfloorcontrol/ofc/secret"
 )
 
 // withMFRegistry points MF_CONFIG_DIR at a registry with endpoint gw and
@@ -85,7 +88,7 @@ agents:
 		"@pair":     {"https://gw.example.com/v1", "some-model", "sk-gw", "gw/some-model (mf) → gw/some-model"},
 	}
 	for _, a := range bp.Agents {
-		got := [4]string{a.Endpoint, a.Model, a.APIKey, a.ModelSource}
+		got := [4]string{a.Endpoint, a.Model, fetchKey(t, a.Key), a.ModelSource}
 		if got != want[a.ID] {
 			t.Errorf("%s: endpoint, model, key, source = %q, want %q", a.ID, got, want[a.ID])
 		}
@@ -116,8 +119,91 @@ func TestMFKeyFromEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bp.Agents[0].APIKey != "sk-env" {
-		t.Errorf("api key = %q, want MF_KEY_GW's value", bp.Agents[0].APIKey)
+	if got := fetchKey(t, bp.Agents[0].Key); got != "sk-env" {
+		t.Errorf("api key = %q, want MF_KEY_GW's value", got)
+	}
+}
+
+// fetchKey fetches a resolved key, failing the test on an error.
+func fetchKey(t *testing.T, key secret.Source) string {
+	t.Helper()
+	v, err := key.Get(context.Background())
+	if err != nil {
+		t.Fatalf("fetch key: %v", err)
+	}
+	return v
+}
+
+// counterCommand is a shell line that prints how often it has run.
+func counterCommand(t *testing.T) string {
+	counter := filepath.Join(t.TempDir(), "n")
+	return `echo x >> ` + counter + `; echo tok-$(wc -l < ` + counter + `)`
+}
+
+// A blueprint model's api_key_command runs on every fetch.
+func TestAPIKeyCommandRunsPerFetch(t *testing.T) {
+	bp, err := loadBlueprint(t, `name: t
+models:
+  local:
+    endpoint: http://localhost:11434/v1
+    model: m
+    api_key_command: ["sh", "-c", "`+counterCommand(t)+`"]
+agents:
+  - id: "@a"
+    model: local
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := bp.Agents[0].Key
+	if a, b := fetchKey(t, key), fetchKey(t, key); a != "tok-1" || b != "tok-2" {
+		t.Errorf("keys = %q, %q; want tok-1, tok-2", a, b)
+	}
+}
+
+func TestAPIKeyAndCommandExclusive(t *testing.T) {
+	_, err := loadBlueprint(t, `name: t
+models:
+  local:
+    endpoint: http://x
+    model: m
+    api_key: sk
+    api_key_command: ["pass", "show", "x"]
+agents:
+  - id: "@a"
+    model: local
+`)
+	if err == nil || !strings.Contains(err.Error(), "both api_key and api_key_command") {
+		t.Errorf("err = %v; want both-set error", err)
+	}
+}
+
+// An mf key command runs on every fetch; a failing one fails that fetch,
+// and the blueprint still loads.
+func TestMFKeyCommandRunsPerFetch(t *testing.T) {
+	withMFRegistry(t)
+	dir := os.Getenv("MF_CONFIG_DIR")
+	cmd := counterCommand(t)
+	os.WriteFile(filepath.Join(dir, "models.secrets"), []byte(`
+[[secret]]
+endpoint = 'gw'
+command  = ['sh', '-c', '`+cmd+`']
+
+[[secret]]
+endpoint = 'gw'
+model    = 'smart'
+command  = ['false']
+`), 0o600)
+	bp, err := loadBlueprint(t, "name: t\nagents:\n  - id: \"@a\"\n    model: fast\n  - id: \"@b\"\n    model: smart\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := bp.Agents[0].Key
+	if a, b := fetchKey(t, key), fetchKey(t, key); a != "tok-1" || b != "tok-2" {
+		t.Errorf("keys = %q, %q; want tok-1, tok-2", a, b)
+	}
+	if _, err := bp.Agents[1].Key.Get(context.Background()); err == nil {
+		t.Error("smart's failing key command should fail the fetch")
 	}
 }
 

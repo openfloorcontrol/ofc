@@ -12,6 +12,7 @@ import (
 	"github.com/openfloorcontrol/ofc/blueprint"
 	"github.com/openfloorcontrol/ofc/floor"
 	"github.com/openfloorcontrol/ofc/frontend"
+	"github.com/openfloorcontrol/ofc/secret"
 )
 
 // echoAgent replies "pong" to every turn.
@@ -70,7 +71,7 @@ func waitFor[T floor.ChatEvent](t *testing.T, events <-chan floor.TaggedEvent) [
 func TestRemoteSessionNewAndAttach(t *testing.T) {
 	_, base := startServer(t, "secret")
 
-	client, err := frontend.NewRemoteSession(base, "secret", "", "")
+	client, err := frontend.NewRemoteSession(base, secret.Static("secret"), "", "")
 	if err != nil {
 		t.Fatalf("new remote session: %v", err)
 	}
@@ -92,7 +93,7 @@ func TestRemoteSessionNewAndAttach(t *testing.T) {
 	client.Close()
 
 	// A second client attaches to the same session and sees its history.
-	attached, err := frontend.NewRemoteSession(base, "secret", "remote-test", client.ID())
+	attached, err := frontend.NewRemoteSession(base, secret.Static("secret"), "remote-test", client.ID())
 	if err != nil {
 		t.Fatalf("attach: %v", err)
 	}
@@ -106,7 +107,7 @@ func TestRemoteSessionNewAndAttach(t *testing.T) {
 // over the event stream and in the history.
 func TestRemoteSessionAttachImage(t *testing.T) {
 	_, base := startServer(t, "secret")
-	client, err := frontend.NewRemoteSession(base, "secret", "", "")
+	client, err := frontend.NewRemoteSession(base, secret.Static("secret"), "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +135,7 @@ func TestRemoteSessionAttachImage(t *testing.T) {
 		t.Error("the user's message came over the stream without its attachment")
 	}
 
-	again, err := frontend.NewRemoteSession(base, "secret", "remote-test", client.ID())
+	again, err := frontend.NewRemoteSession(base, secret.Static("secret"), "remote-test", client.ID())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +147,28 @@ func TestRemoteSessionAttachImage(t *testing.T) {
 
 func TestRemoteSessionNeedsToken(t *testing.T) {
 	_, base := startServer(t, "secret")
-	if _, err := frontend.NewRemoteSession(base, "wrong", "", ""); err == nil {
+	if _, err := frontend.NewRemoteSession(base, secret.Static("wrong"), "", ""); err == nil {
 		t.Error("expected an error with a wrong token")
+	}
+}
+
+// The token is fetched for every request, so a client with a rotating
+// token never sends one past the request it was fetched for.
+func TestRemoteSessionFetchesTokenPerRequest(t *testing.T) {
+	_, base := startServer(t, "secret")
+	fetches := 0
+	token := func(context.Context) (string, error) {
+		fetches++
+		return "secret", nil
+	}
+	client, err := frontend.NewRemoteSession(base, token, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	// Opening a session takes several requests (floor, session, info,
+	// history), each with its own fetch.
+	if fetches < 3 {
+		t.Errorf("token fetched %d times; want one per request", fetches)
 	}
 }
