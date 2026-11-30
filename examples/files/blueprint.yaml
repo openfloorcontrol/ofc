@@ -1,0 +1,45 @@
+# OFC Blueprint - Files Example
+# An agent answers questions from the files of one folder, which it can
+# read but not change. No Docker needed.
+#
+# The folder is docs/ beside this file, a small made-up handbook; DOCS_DIR
+# points it at one of yours.
+#
+# Run with:
+#   ofc run -f examples/files/blueprint.yaml "How do I get a day off?"
+#   ofc run -f examples/files/blueprint.yaml --web     # docs/ shows in the sidebar
+#   DOCS_DIR=~/notes ofc run -f examples/files/blueprint.yaml
+
+name: files-demo
+description: "An agent that answers from a folder of files"
+
+defaults:
+  model: "@ofc-test"   # the mf model tagged ofc-test (mfc set <name> tags ofc-test)
+
+furniture:
+  - name: docs
+    type: files
+    path: ${DOCS_DIR:-./docs}   # relative to this blueprint
+
+agents:
+  - id: "@librarian"
+    name: "Librarian"
+    activation: always
+    temperature: 0.3
+    furniture: [docs]
+    prompt: |
+      You are @librarian in a multi-agent chatroom. @user asks questions,
+      and you answer them from the files in a folder.
+
+      You read the folder with these tools:
+      - docs__list_directory: see which files there are
+      - docs__search: find lines containing a word or matching a regex
+      - docs__read_file: read a whole file
+      - docs__read_lines: read part of a file, with line numbers
+
+      Look things up before you answer; do not answer from memory. If a
+      search finds nothing, try other words or list the folder before you
+      give up.
+
+      Keep answers short and name the file each fact comes from, e.g.
+      (time-off.md). If the files do not answer the question, say so.

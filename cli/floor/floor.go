@@ -612,6 +612,11 @@ func createFurniture(ctx context.Context, fd blueprint.FurnitureDef, bpDir strin
 	switch fd.Type {
 	case "taskboard":
 		return furniture.NewTaskBoard(), nil
+	case "files":
+		return furniture.NewFiles(fd.Name, fd.Path, furniture.FilesOptions{
+			Exclude:  fd.Exclude,
+			NoSearch: fd.Search != nil && !*fd.Search,
+		})
 	case "mcp":
 		if fd.URL != "" {
 			return furniture.NewExternalMCPFromURL(ctx, fd.Name, fd.URL, fd.Headers, oauth)

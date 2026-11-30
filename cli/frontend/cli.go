@@ -22,6 +22,11 @@ type CLIFrontend struct {
 	agentLabel    string // last rendered label, restored after clearing
 	thinking      bool
 	thinkingSince time.Time
+
+	// An empty line separates tool output from whatever the agent streams
+	// next; it is printed when that arrives.
+	afterTool bool // tool output was the last thing streamed
+	midLine   bool // and it did not end in a newline
 }
 
 // NewCLI creates a CLI frontend with terminal output and optional log
@@ -279,9 +284,11 @@ func (f *CLIFrontend) renderStream(ev floor.Event, roomID string) {
 			label = roomID + "/" + e.AgentID
 		}
 		f.thinking = false
+		f.afterTool = false
 		f.agentLabel = fmt.Sprintf("%s%s[%s]:%s ", Bold, f.agentColor(e.AgentID), label, Reset)
 		f.out.Print("%s", f.agentLabel)
 	case floor.ThoughtStreamed:
+		f.endToolOutput()
 		if !f.thinking {
 			f.thinking = true
 			f.thinkingSince = time.Now()
@@ -290,25 +297,55 @@ func (f *CLIFrontend) renderStream(ev floor.Event, roomID string) {
 			int(time.Since(f.thinkingSince).Seconds()), Reset)
 	case floor.TokenStreamed:
 		f.clearThinking()
-		f.out.Print("%s", e.Token)
+		token := e.Token
+		if f.afterTool {
+			if token = strings.TrimLeft(token, "\n"); token == "" {
+				return
+			}
+			f.endToolOutput()
+		}
+		f.out.Print("%s", token)
 	case floor.ToolCallStarted:
 		f.clearThinking()
-		f.out.Print("\n%s  ▶ %s%s\n", Dim, e.Title, Reset)
+		if f.afterTool {
+			f.endToolOutput()
+		} else {
+			f.out.Print("\n")
+		}
+		f.out.Print("%s  ▶ %s%s\n", Dim, e.Title, Reset)
 	case floor.ToolCallOutput:
 		if e.Output != "" {
 			f.clearThinking()
-			f.out.Print("%s  %s%s", Dim, e.Output, Reset)
+			f.printToolOutput(e.Output)
 		}
 	case floor.ToolCallResult:
-		if e.Output != "" {
+		if display := strings.TrimRight(e.Output, "\n"); display != "" {
 			f.clearThinking()
-			display := e.Output
 			if len(display) > 500 {
 				display = display[:500] + "..."
 			}
-			f.out.Print("%s  %s%s\n", Dim, display, Reset)
+			f.endToolOutput()
+			f.printToolOutput(display + "\n")
 		}
 	}
+}
+
+func (f *CLIFrontend) printToolOutput(text string) {
+	f.out.Print("%s  %s%s", Gray, text, Reset)
+	f.afterTool = true
+	f.midLine = !strings.HasSuffix(text, "\n")
+}
+
+// endToolOutput prints the empty line after tool output, if there was any.
+func (f *CLIFrontend) endToolOutput() {
+	if !f.afterTool {
+		return
+	}
+	f.afterTool = false
+	if f.midLine {
+		f.out.Print("\n")
+	}
+	f.out.Print("\n")
 }
 
 // clearThinking removes the collapsed reasoning line and puts the agent label

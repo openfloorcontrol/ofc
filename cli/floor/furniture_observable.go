@@ -15,7 +15,7 @@ type observableFurniture struct {
 }
 
 // readOnlyTools are tool names that don't mutate state (no need to notify).
-// Covers both built-in (taskboard) and common external (filesystem MCP) tools.
+// Covers both built-in (taskboard, files) and common external (filesystem MCP) tools.
 //
 // TODO: this is an allowlist that has to grow as new MCP servers ship with
 // new read-only tools. Eventually furniture types should declare which
@@ -27,6 +27,8 @@ var readOnlyTools = map[string]bool{
 	"list_directory_with_sizes": true,
 	"directory_tree":            true,
 	"read_file":                 true,
+	"read_lines":                true,
+	"search":                    true,
 	"read_text_file":            true,
 	"read_media_file":           true,
 	"read_multiple_files":       true,

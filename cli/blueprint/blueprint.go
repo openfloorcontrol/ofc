@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -198,6 +199,13 @@ type FurnitureDef struct {
 	Image      string `yaml:"image,omitempty"`
 	Dockerfile string `yaml:"dockerfile,omitempty"`
 	Workspace  string `yaml:"workspace,omitempty"`
+
+	// Files furniture serves the folder Path, relative to the blueprint,
+	// without what matches a pattern in Exclude. Search: false leaves out
+	// the search tool; omitted means true.
+	Path    string   `yaml:"path,omitempty"`
+	Exclude []string `yaml:"exclude,omitempty"`
+	Search  *bool    `yaml:"search,omitempty"`
 }
 
 // OAuthConfig makes a URL-based MCP furniture authorize with OAuth.
@@ -344,6 +352,9 @@ func Load(path string) (*Blueprint, error) {
 		if err := validateSandboxFields(fd); err != nil {
 			return nil, fmt.Errorf("furniture %q: %w", fd.Name, err)
 		}
+		if err := validateFilesFields(fd); err != nil {
+			return nil, fmt.Errorf("furniture %q: %w", fd.Name, err)
+		}
 	}
 
 	// Resolve prompt files relative to blueprint directory, then expand templates
@@ -408,7 +419,7 @@ func Load(path string) (*Blueprint, error) {
 		}
 	}
 
-	// Resolve sandbox paths relative to the blueprint directory
+	// Resolve furniture paths relative to the blueprint directory
 	for i := range bp.Furniture {
 		fd := &bp.Furniture[i]
 		if fd.Dockerfile != "" && !filepath.IsAbs(fd.Dockerfile) {
@@ -416,6 +427,9 @@ func Load(path string) (*Blueprint, error) {
 		}
 		if fd.Workspace != "" && !filepath.IsAbs(fd.Workspace) {
 			fd.Workspace = filepath.Join(bpDir, fd.Workspace)
+		}
+		if fd.Path != "" && !filepath.IsAbs(fd.Path) {
+			fd.Path = filepath.Join(bpDir, fd.Path)
 		}
 	}
 
@@ -470,6 +484,32 @@ func validateSandboxFields(fd FurnitureDef) error {
 	}
 	if fd.Image != "" || fd.Dockerfile != "" || fd.Workspace != "" {
 		return fmt.Errorf("image, dockerfile and workspace are fields of type sandbox, not %q", fd.Type)
+	}
+	return nil
+}
+
+// validateFilesFields checks the fields of files furniture, and that no
+// other furniture sets them.
+func validateFilesFields(fd FurnitureDef) error {
+	if fd.Type != "files" {
+		if fd.Path != "" || fd.Exclude != nil || fd.Search != nil {
+			return fmt.Errorf("path, exclude and search are fields of type files, not %q", fd.Type)
+		}
+		return nil
+	}
+	if fd.Path == "" {
+		return fmt.Errorf("type files requires path, the folder to serve")
+	}
+	for _, pattern := range fd.Exclude {
+		if _, err := path.Match(pattern, ""); err != nil {
+			return fmt.Errorf("exclude %q: %w", pattern, err)
+		}
+		if strings.Contains(pattern, "**") {
+			return fmt.Errorf("exclude %q: ** is not supported; a pattern without / matches at any depth", pattern)
+		}
+		if pattern == "." || path.IsAbs(pattern) || path.Clean(pattern) != pattern || strings.HasPrefix(pattern, "..") {
+			return fmt.Errorf("exclude %q: must be a name or a path from the folder, without ./ or .. and not starting or ending in /", pattern)
+		}
 	}
 	return nil
 }
