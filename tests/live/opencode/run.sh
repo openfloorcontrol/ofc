@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Live ACP checks against opencode, run through mf with a real model.
+# Live ACP checks against opencode, run through mfc with a real model.
 #
 #   tests/live/opencode/run.sh [mf-model]     (default: @ofc-test)
 #
-# Needs ofc (or $OFC), mf and opencode, and a cheap model tagged for live
-# tests in mf:  mf set <name> tags ofc-test
+# Needs ofc (or $OFC), mfc and opencode, and a cheap model tagged for live
+# tests in mf:  mfc set <name> tags ofc-test
 # Each check uses its own sessions directory under a fresh temp dir,
 # which is kept for inspection.
 #
@@ -20,8 +20,8 @@ set -euo pipefail
 MODEL=${1:-@ofc-test}
 OFC=${OFC:-ofc}
 
-if ! mf get "$MODEL" model >/dev/null 2>&1; then
-  echo "mf has no model '$MODEL'. Tag one for live tests:  mf set <name> tags ofc-test" >&2
+if ! mfc get "$MODEL" model >/dev/null 2>&1; then
+  echo "mf has no model '$MODEL'. Tag one for live tests:  mfc set <name> tags ofc-test" >&2
   exit 1
 fi
 PORT=${PORT:-18199}

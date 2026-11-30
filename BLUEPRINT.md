@@ -190,7 +190,7 @@ When the floor starts it prints where each agent's model came from:
 Users can attach images to their messages (web UI, `/attach <path>` in the
 CLI, `ofc run --attach`). An agent sees them only if its model takes
 images, which a blueprint model declares with `vision: true`, and an mf
-entry with `vision = true` (`mf set <name> vision true`):
+entry with `vision = true` (`mfc set <name> vision true`):
 
 ```yaml
 models:

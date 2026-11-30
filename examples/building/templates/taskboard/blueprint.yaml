@@ -1,6 +1,6 @@
 # Two agents share a task board to plan and track work (a copy of
 # examples/taskboard). The model is whichever mf model is tagged ofc-test
-# (`mf set <name> tags ofc-test`) — or edit it in the floor's blueprint.
+# (`mfc set <name> tags ofc-test`) — or edit it in the floor's blueprint.
 name: taskboard
 description: "@planner and @coder share a task board"
 

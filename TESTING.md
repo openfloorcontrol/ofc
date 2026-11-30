@@ -180,11 +180,11 @@ ofc run -f examples/fake/blueprint.yaml 'hi mcp=tasks.add_task{"title":"x"}'
 To check the same behavior against a real agent and model, run:
 
 ```bash
-mf set <name> tags ofc-test             # once: tag a cheap model for live tests
+mfc set <name> tags ofc-test             # once: tag a cheap model for live tests
 tests/live/opencode/run.sh [mf-model]    # default: @ofc-test; OFC=path/to/ofc to pick a binary
 ```
 
-It runs opencode through `mf run opencode <model> -- acp` and checks a one-shot turn, that two web sessions get separate opencode processes and conversations, and that `ofc run --session` resumes the agent's session in a new process. Work files stay in a temp dir printed at the start.
+It runs opencode through `mfc run opencode <model> -- acp` and checks a one-shot turn, that two web sessions get separate opencode processes and conversations, and that `ofc run --session` resumes the agent's session in a new process. Work files stay in a temp dir printed at the start.
 
 ## 5. Floor control cases (`ofc floor-control eval`)
 

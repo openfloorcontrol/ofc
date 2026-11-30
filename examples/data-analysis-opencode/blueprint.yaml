@@ -4,7 +4,7 @@
 #
 # Prerequisites:
 # - OpenCode installed (https://opencode.ai)
-# - A model for the analyst, tagged ofc-test in mf (mf set <name> tags ofc-test)
+# - A model for the analyst, tagged ofc-test in mf (mfc set <name> tags ofc-test)
 
 name: data-analysis-opencode
 description: "Data analysis team: analyst with file access, OpenCode coder"

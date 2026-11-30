@@ -2,7 +2,7 @@
 
 ```bash
 make fakeagent                  # once, for the fake template (from the repository root)
-mf set <model> tags ofc-test    # once, the model of the taskboard and assistant templates
+mfc set <model> tags ofc-test   # once, the model of the taskboard and assistant templates
 ofc building examples/building  # prints the web UI's URL with its token
 ```
 
