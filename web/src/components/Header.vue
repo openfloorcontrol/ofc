@@ -1,5 +1,6 @@
 <script setup>
 import { ref } from 'vue'
+import { transcript } from '../composables/transcript.js'
 
 const props = defineProps({
   floorName: { type: String, default: 'OFC' },
@@ -16,14 +17,12 @@ const props = defineProps({
 defineEmits(['toggle-sidebar'])
 
 const copied = ref(false)
+const copyToolCalls = ref(false)
 
 function copyConversation() {
-  const lines = props.messages
-    .filter(m => !m.isPass)
-    .map(m => `**[${m.from}]:** ${m.content}`)
-    .join('\n\n')
+  const text = transcript(props.messages, { toolCalls: copyToolCalls.value })
 
-  navigator.clipboard.writeText(lines).then(() => {
+  navigator.clipboard.writeText(text).then(() => {
     copied.value = true
     setTimeout(() => { copied.value = false }, 2000)
   })
@@ -100,6 +99,17 @@ function borderForAgent(index) {
           class="text-xs text-slate-500 hover:text-slate-300 transition-colors px-1"
           title="Switch session"
         >Sessions</a>
+        <!-- Whether copying includes tool calls -->
+        <button
+          v-if="messages.length > 0"
+          @click="copyToolCalls = !copyToolCalls"
+          class="text-xs transition-colors px-1.5 py-0.5 rounded border"
+          :class="copyToolCalls
+            ? 'text-cyan-400 border-cyan-500/40 bg-cyan-500/10'
+            : 'text-slate-500 border-slate-700 hover:text-slate-300'"
+          :aria-pressed="copyToolCalls"
+          :title="copyToolCalls ? 'Copying includes tool calls' : 'Copying leaves out tool calls'"
+        >+ tools</button>
         <!-- Copy conversation button -->
         <button
           v-if="messages.length > 0"
