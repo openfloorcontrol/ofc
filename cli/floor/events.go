@@ -1,5 +1,10 @@
 package floor
 
+import (
+	"encoding/json"
+	"time"
+)
+
 // Event is the base interface for streaming/display events that flow
 // through Room.PostStream and the TUI display channel. These are
 // ephemeral — they are NOT stored in the session log (that's
@@ -43,9 +48,10 @@ type ThoughtStreamed struct {
 
 // ToolCallStarted indicates an agent started a tool call.
 type ToolCallStarted struct {
-	AgentID string
-	ID      string // unique tool call ID
-	Title   string
+	AgentID   string
+	ID        string // unique tool call ID
+	Title     string
+	Arguments json.RawMessage // a JSON value; nil if not known (yet)
 }
 
 // ToolCallOutput streams output for an in-flight tool call (e.g. terminal output).
@@ -55,12 +61,15 @@ type ToolCallOutput struct {
 	Output  string
 }
 
-// ToolCallResult is the output of a completed tool call.
+// ToolCallResult is the output of a tool call that ended, successfully or
+// not. The output of a failed call starts with "[ERROR: ".
 type ToolCallResult struct {
-	AgentID string
-	ID      string // matches ToolCallStarted.ID
-	Title   string
-	Output  string
+	AgentID   string
+	ID        string // matches ToolCallStarted.ID
+	Title     string
+	Arguments json.RawMessage // a JSON value; nil if not known
+	Output    string
+	Duration  *time.Duration // nil if not known
 }
 
 // AgentLabel is emitted before streaming begins so the frontend can render the agent's label.

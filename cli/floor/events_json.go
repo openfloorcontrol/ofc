@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"time"
 )
 
 // EventJSON converts a ChatEvent to a JSON-serializable map.
@@ -33,10 +35,11 @@ func EventJSON(ev ChatEvent) map[string]interface{} {
 			}
 		case ToolCallStarted:
 			return map[string]interface{}{
-				"type":     "tool_call_started",
-				"agent_id": se.AgentID,
-				"id":       se.ID,
-				"title":    se.Title,
+				"type":      "tool_call_started",
+				"agent_id":  se.AgentID,
+				"id":        se.ID,
+				"title":     se.Title,
+				"arguments": se.Arguments,
 			}
 		case ToolCallOutput:
 			return map[string]interface{}{
@@ -47,11 +50,13 @@ func EventJSON(ev ChatEvent) map[string]interface{} {
 			}
 		case ToolCallResult:
 			return map[string]interface{}{
-				"type":     "tool_call_result",
-				"agent_id": se.AgentID,
-				"id":       se.ID,
-				"title":    se.Title,
-				"output":   se.Output,
+				"type":        "tool_call_result",
+				"agent_id":    se.AgentID,
+				"id":          se.ID,
+				"title":       se.Title,
+				"arguments":   se.Arguments,
+				"output":      se.Output,
+				"duration_ms": durationMS(se.Duration),
 			}
 		case AgentLabel:
 			return map[string]interface{}{
@@ -138,6 +143,27 @@ type eventJSON struct {
 	Text    string `json:"text"`
 	Kind    string `json:"kind"`
 	Reason  string `json:"reason"`
+
+	Arguments  json.RawMessage `json:"arguments"`
+	DurationMS *float64        `json:"duration_ms"`
+}
+
+// durationMS is d in milliseconds, to the microsecond; nil stays nil.
+func durationMS(d *time.Duration) *float64 {
+	if d == nil {
+		return nil
+	}
+	ms := float64(d.Microseconds()) / 1000
+	return &ms
+}
+
+// parseMS is the inverse of durationMS.
+func parseMS(ms *float64) *time.Duration {
+	if ms == nil {
+		return nil
+	}
+	d := time.Duration(math.Round(*ms*1000)) * time.Microsecond
+	return &d
 }
 
 // ParseEventJSON is the inverse of EventJSON: it decodes one serialized
@@ -148,6 +174,9 @@ func ParseEventJSON(data []byte) (TaggedEvent, error) {
 	var j eventJSON
 	if err := json.Unmarshal(data, &j); err != nil {
 		return TaggedEvent{}, err
+	}
+	if string(j.Arguments) == "null" {
+		j.Arguments = nil
 	}
 	var ev ChatEvent
 	switch j.Type {
@@ -167,11 +196,12 @@ func ParseEventJSON(data []byte) (TaggedEvent, error) {
 	case "thought":
 		ev = StreamEvent{Event: ThoughtStreamed{AgentID: j.AgentID, Token: j.Token}}
 	case "tool_call_started":
-		ev = StreamEvent{Event: ToolCallStarted{AgentID: j.AgentID, ID: j.ID, Title: j.Title}}
+		ev = StreamEvent{Event: ToolCallStarted{AgentID: j.AgentID, ID: j.ID, Title: j.Title, Arguments: j.Arguments}}
 	case "tool_call_output":
 		ev = StreamEvent{Event: ToolCallOutput{AgentID: j.AgentID, ID: j.ID, Output: j.Output}}
 	case "tool_call_result":
-		ev = StreamEvent{Event: ToolCallResult{AgentID: j.AgentID, ID: j.ID, Title: j.Title, Output: j.Output}}
+		ev = StreamEvent{Event: ToolCallResult{AgentID: j.AgentID, ID: j.ID, Title: j.Title,
+			Arguments: j.Arguments, Output: j.Output, Duration: parseMS(j.DurationMS)}}
 	case "agent_label":
 		ev = StreamEvent{Event: AgentLabel{AgentID: j.AgentID}}
 	case "furniture_updated":

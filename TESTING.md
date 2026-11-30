@@ -20,8 +20,8 @@ Each line is a self-contained event:
 {"type":"agent_label","agent_id":"@planner"}
 {"type":"thought","agent_id":"@planner","token":"The user wants a task "}
 {"type":"token","agent_id":"@planner","token":"Let me "}
-{"type":"tool_call_started","agent_id":"@planner","id":"tc1","title":"tasks.add_task"}
-{"type":"tool_call_result","agent_id":"@planner","id":"tc1","title":"tasks.add_task","output":"{...}"}
+{"type":"tool_call_started","agent_id":"@planner","id":"tc1","title":"tasks.add_task","arguments":{"title":"testing"}}
+{"type":"tool_call_result","agent_id":"@planner","id":"tc1","title":"tasks.add_task","arguments":{"title":"testing"},"output":"{...}","duration_ms":0.412}
 {"type":"agent_finished","agent_id":"@planner"}
 {"type":"message_posted","message":{"from":"@planner","content":"I've added the task."}}
 {"type":"floor_stopped"}
@@ -31,11 +31,20 @@ Each line is a self-contained event:
 They are separate from `token` because reasoning is displayed but never fed back
 as context — see [thinking](BLUEPRINT.md#thinking) for the modes.
 
+Tool calls have `arguments`, a JSON value: normally an object, a string holding
+the raw text if a model's arguments aren't valid JSON, or `null` if they are not
+known. An ACP agent may send the arguments after the call started, so read them
+from `tool_call_result`. The output of a failed call starts with `[ERROR: `.
+`duration_ms` is `null` if the agent reported the call only once it had ended.
+
 ### Quick checks with jq
 
 ```bash
 # Was a specific tool called?
 jq -e 'select(.type == "tool_call_started" and (.title | contains("tasks")))' run.jsonl
+
+# Which calls were made, with which arguments?
+jq -c 'select(.type == "tool_call_result") | [.title, .arguments]' run.jsonl
 
 # Did a specific agent speak?
 jq -e 'select(.type == "message_posted" and .message.from == "@planner")' run.jsonl

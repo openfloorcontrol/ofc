@@ -5,7 +5,10 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 )
+
+func ptr[T any](v T) *T { return &v }
 
 func TestParseEventJSONRoundTrip(t *testing.T) {
 	events := []ChatEvent{
@@ -16,6 +19,9 @@ func TestParseEventJSONRoundTrip(t *testing.T) {
 		StreamEvent{Event: ToolCallStarted{AgentID: "@a", ID: "1", Title: "bash"}},
 		StreamEvent{Event: ToolCallOutput{AgentID: "@a", ID: "1", Output: "o"}},
 		StreamEvent{Event: ToolCallResult{AgentID: "@a", ID: "1", Title: "bash", Output: "done"}},
+		StreamEvent{Event: ToolCallStarted{AgentID: "@a", ID: "1", Title: "bash", Arguments: json.RawMessage(`{"cmd":"ls"}`)}},
+		StreamEvent{Event: ToolCallResult{AgentID: "@a", ID: "1", Title: "bash", Output: "done",
+			Arguments: json.RawMessage(`"not json"`), Duration: ptr(1234567 * time.Microsecond)}},
 		StreamEvent{Event: AgentLabel{AgentID: "@a"}},
 		StreamEvent{Event: FurnitureUpdated{Name: "tasks"}},
 		AgentFinished{AgentID: "@a"},

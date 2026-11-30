@@ -3,13 +3,16 @@
 package acp
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/openfloorcontrol/ofc/sandbox"
@@ -17,8 +20,9 @@ import (
 
 // ToolInteraction records one tool call and its result for floor-level tracking.
 type ToolInteraction struct {
-	Command string
-	Output  string
+	Command   string
+	Output    string
+	Arguments string // JSON; empty if the agent didn't send them
 }
 
 // FloorClient implements the acp.Client interface.
@@ -31,19 +35,46 @@ type FloorClient struct {
 	LogWriter    io.Writer    // optional log file writer (plain text, no ANSI)
 
 	// Per-prompt state (set before each Prompt call, reset after)
-	OnToken        func(string)
-	OnThought      func(string) // agent reasoning, kept out of the response text
-	OnToolCall     func(id, title string)
-	OnToolOutput   func(id, output string) // streaming output for in-flight tool call
-	OnToolResult   func(id, title, output string)
+	OnToken func(string)
+	// OnThought receives agent reasoning, kept out of the response text.
+	OnThought func(string)
+	// OnToolCall is called when a tool call starts, and again when the
+	// agent announces the same call anew, e.g. with a better title.
+	OnToolCall func(ToolCall)
+	// OnToolOutput receives streaming output of an in-flight tool call.
+	OnToolOutput func(id, output string)
+	// OnToolResult is called once per tool call, when it completes or fails.
+	OnToolResult   func(ToolResult)
 	ResponseText   strings.Builder
 	Interactions   []ToolInteraction
-	toolCalls      map[string]string           // toolCallId → title
-	toolCallOutput map[string]*strings.Builder // toolCallId → accumulated output
-	lastToolCallID string                      // most recent tool_call ID (for terminal correlation)
-	termToolCalls  map[string]string           // terminalId → toolCallId
+	toolCalls      map[string]*toolCall // by toolCallId
+	lastToolCallID string               // most recent tool_call ID (for terminal correlation)
+	termToolCalls  map[string]string    // terminalId → toolCallId
 
 	mu sync.Mutex
+}
+
+// ToolCall is a tool call as the agent announced it.
+type ToolCall struct {
+	ID        string
+	Title     string
+	Arguments json.RawMessage // the agent's raw input; nil if it hasn't sent any
+}
+
+// ToolResult is a tool call that ended. The output of a failed call
+// starts with "[ERROR: ".
+type ToolResult struct {
+	ToolCall
+	Output   string
+	Duration *time.Duration // nil if the agent only reported the call once it had ended
+}
+
+// toolCall is what the client knows of one tool call of the prompt.
+type toolCall struct {
+	ToolCall
+	started time.Time // zero if the agent only reported the call once it had ended
+	output  strings.Builder
+	ended   bool
 }
 
 var _ acpsdk.Client = (*FloorClient)(nil)
@@ -52,12 +83,11 @@ var _ acpsdk.Client = (*FloorClient)(nil)
 // TerminalManager is always created — it supports both sandbox and host execution.
 func NewFloorClient(sb *sandbox.Sandbox, workspaceDir string) *FloorClient {
 	return &FloorClient{
-		Sandbox:        sb,
-		WorkspaceDir:   workspaceDir,
-		Terminals:      NewTerminalManager(sb),
-		toolCalls:      make(map[string]string),
-		toolCallOutput: make(map[string]*strings.Builder),
-		termToolCalls:  make(map[string]string),
+		Sandbox:       sb,
+		WorkspaceDir:  workspaceDir,
+		Terminals:     NewTerminalManager(sb),
+		toolCalls:     make(map[string]*toolCall),
+		termToolCalls: make(map[string]string),
 	}
 }
 
@@ -67,10 +97,70 @@ func (c *FloorClient) Reset() {
 	defer c.mu.Unlock()
 	c.ResponseText.Reset()
 	c.Interactions = nil
-	c.toolCalls = make(map[string]string)
-	c.toolCallOutput = make(map[string]*strings.Builder)
+	c.toolCalls = make(map[string]*toolCall)
 	c.termToolCalls = make(map[string]string)
 	c.lastToolCallID = ""
+}
+
+// updateToolCall applies what the agent reported about a tool call: a
+// tool_call or a tool_call_update. title is empty in an update that
+// doesn't change it, rawInput nil and status empty likewise.
+func (c *FloorClient) updateToolCall(id, title string, rawInput any, content []acpsdk.ToolCallContent, status acpsdk.ToolCallStatus, announced bool) {
+	ends := status == acpsdk.ToolCallStatusCompleted || status == acpsdk.ToolCallStatusFailed
+
+	c.mu.Lock()
+	tc, known := c.toolCalls[id]
+	if !known {
+		tc = &toolCall{ToolCall: ToolCall{ID: id}}
+		if !ends {
+			tc.started = time.Now()
+		}
+		c.toolCalls[id] = tc
+	}
+	if tc.ended {
+		c.mu.Unlock()
+		return
+	}
+	if title != "" {
+		tc.Title = title
+	}
+	if rawInput != nil {
+		if args, err := json.Marshal(rawInput); err == nil {
+			tc.Arguments = args
+		}
+	}
+	tc.output.WriteString(extractToolCallText(content))
+	started := tc.ToolCall
+
+	var result *ToolResult
+	if ends {
+		tc.ended = true
+		output := tc.output.String()
+		if status == acpsdk.ToolCallStatusFailed {
+			output = fmt.Sprintf("[ERROR: %s]", cmp.Or(output, "tool call failed"))
+		}
+		result = &ToolResult{ToolCall: tc.ToolCall, Output: output}
+		if !tc.started.IsZero() {
+			d := time.Since(tc.started)
+			result.Duration = &d
+		}
+		c.Interactions = append(c.Interactions, ToolInteraction{
+			Command:   tc.Title,
+			Output:    output,
+			Arguments: string(tc.Arguments),
+		})
+	}
+	c.mu.Unlock()
+
+	if (announced || !known) && c.OnToolCall != nil {
+		c.OnToolCall(started)
+	}
+	if result != nil {
+		c.debug(fmt.Sprintf("tool_call_ended: %s status=%s output_len=%d", id, status, len(result.Output)))
+		if c.OnToolResult != nil {
+			c.OnToolResult(*result)
+		}
+	}
 }
 
 func (c *FloorClient) debug(msg string) {
@@ -104,55 +194,18 @@ func (c *FloorClient) SessionUpdate(ctx context.Context, params acpsdk.SessionNo
 		tcID := string(u.ToolCall.ToolCallId)
 		c.debug(fmt.Sprintf("tool_call: %s id=%s (%s)", u.ToolCall.Title, tcID, u.ToolCall.Status))
 		c.mu.Lock()
-		c.toolCalls[tcID] = u.ToolCall.Title
 		c.lastToolCallID = tcID
 		c.mu.Unlock()
-		if c.OnToolCall != nil {
-			c.OnToolCall(tcID, u.ToolCall.Title)
-		}
+		c.updateToolCall(tcID, u.ToolCall.Title, u.ToolCall.RawInput, u.ToolCall.Content, u.ToolCall.Status, true)
 
 	case u.ToolCallUpdate != nil:
 		tcID := string(u.ToolCallUpdate.ToolCallId)
-		status := ""
+		var status acpsdk.ToolCallStatus
 		if u.ToolCallUpdate.Status != nil {
-			status = string(*u.ToolCallUpdate.Status)
+			status = *u.ToolCallUpdate.Status
 		}
-
-		// Accumulate content from every update (not just completed)
-		text := extractToolCallText(u.ToolCallUpdate.Content)
-		c.mu.Lock()
-		if text != "" {
-			buf, ok := c.toolCallOutput[tcID]
-			if !ok {
-				buf = &strings.Builder{}
-				c.toolCallOutput[tcID] = buf
-			}
-			buf.WriteString(text)
-		}
-		c.mu.Unlock()
-
-		c.debug(fmt.Sprintf("tool_call_update: %s status=%s content_len=%d", tcID, status, len(text)))
-
-		// When completed, emit the accumulated output
-		if u.ToolCallUpdate.Status != nil && *u.ToolCallUpdate.Status == acpsdk.ToolCallStatusCompleted {
-			c.mu.Lock()
-			title := c.toolCalls[tcID]
-			output := ""
-			if buf, ok := c.toolCallOutput[tcID]; ok {
-				output = buf.String()
-			}
-			c.Interactions = append(c.Interactions, ToolInteraction{
-				Command: title,
-				Output:  output,
-			})
-			delete(c.toolCalls, tcID)
-			delete(c.toolCallOutput, tcID)
-			c.mu.Unlock()
-			c.debug(fmt.Sprintf("tool_call_completed: %s output_len=%d", tcID, len(output)))
-			if c.OnToolResult != nil {
-				c.OnToolResult(tcID, title, output)
-			}
-		}
+		c.debug(fmt.Sprintf("tool_call_update: %s status=%s", tcID, status))
+		c.updateToolCall(tcID, "", u.ToolCallUpdate.RawInput, u.ToolCallUpdate.Content, status, false)
 
 	case u.AgentThoughtChunk != nil:
 		if u.AgentThoughtChunk.Content.Text != nil {

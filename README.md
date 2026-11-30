@@ -298,9 +298,9 @@ The `GET /api/v1/floors/{f}/sessions/:id/events` endpoint streams Server-Sent Ev
 | `agent_label` | `agent_id` | Agent is about to stream — render its name label |
 | `thought` | `agent_id`, `token` | Streaming reasoning token from an agent |
 | `token` | `agent_id`, `token` | Streaming text token from an agent |
-| `tool_call_started` | `agent_id`, `id`, `title` | Agent started a tool call |
+| `tool_call_started` | `agent_id`, `id`, `title`, `arguments` | Agent started a tool call; sent again for the same `id` if the agent refines it |
 | `tool_call_output` | `agent_id`, `id`, `output` | Incremental output from a running tool |
-| `tool_call_result` | `agent_id`, `id`, `title`, `output` | Tool call completed with result |
+| `tool_call_result` | `agent_id`, `id`, `title`, `arguments`, `output`, `duration_ms` | Tool call ended, successfully or not |
 | `agent_finished` | `agent_id` | Agent finished streaming (end of turn) |
 | `message_posted` | `message` | Final message posted to chat (with `from`, `content`, `tool_interactions`, `attachments`) |
 
