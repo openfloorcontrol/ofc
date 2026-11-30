@@ -64,7 +64,7 @@ func RunOnce(cfg RunOnceConfig, agent Agent) (*RunOnceResult, error) {
 		for {
 			select {
 			case ev := <-events:
-				collected = append(collected, ev)
+				collected = append(collected, ev.Event)
 			case <-stop:
 				return
 			}
@@ -85,7 +85,7 @@ drain:
 	for {
 		select {
 		case ev := <-events:
-			collected = append(collected, ev)
+			collected = append(collected, ev.Event)
 		default:
 			break drain
 		}

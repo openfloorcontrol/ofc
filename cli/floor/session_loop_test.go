@@ -67,7 +67,7 @@ func TestSessionLoopRunsMentionedAgent(t *testing.T) {
 	got := eventTypes(collectUntil[floor.AwaitingInput](t, events))
 	want := []string{
 		"floor.MessagePosted", "floor.AddressDecided", "floor.AgentStarted",
-		"floor.MessagePosted", "floor.AddressDecided", "floor.AwaitingInput",
+		"floor.AgentFinished", "floor.MessagePosted", "floor.AddressDecided", "floor.AwaitingInput",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("events = %v, want %v", got, want)

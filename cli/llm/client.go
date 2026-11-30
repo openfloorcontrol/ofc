@@ -10,8 +10,10 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/openfloorcontrol/ofc/secret"
+	"github.com/openfloorcontrol/ofc/usage"
 )
 
 // Message represents a chat message
@@ -84,7 +86,15 @@ type ChatRequest struct {
 	Messages    []Message `json:"messages"`
 	Temperature float64   `json:"temperature"`
 	Stream      bool      `json:"stream"`
-	Tools       []Tool    `json:"tools,omitempty"`
+	// StreamOptions asks for token usage, which a stream may otherwise
+	// leave out.
+	StreamOptions StreamOptions `json:"stream_options"`
+	Tools         []Tool        `json:"tools,omitempty"`
+}
+
+// StreamOptions are the options of a streaming request.
+type StreamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
 }
 
 // ChatResponse is a non-streaming response
@@ -118,6 +128,31 @@ type StreamChunk struct {
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
+	// Usage comes with one of the last chunks, which may have no choices.
+	Usage *wireUsage `json:"usage"`
+}
+
+// wireUsage is token usage as the API reports it.
+type wireUsage struct {
+	PromptTokens        *int `json:"prompt_tokens"`
+	CompletionTokens    *int `json:"completion_tokens"`
+	TotalTokens         *int `json:"total_tokens"`
+	PromptTokensDetails struct {
+		CachedTokens *int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+	CompletionTokensDetails struct {
+		ReasoningTokens *int `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
+}
+
+func (w wireUsage) usage() *usage.Usage {
+	return &usage.Usage{
+		InputTokens:     w.PromptTokens,
+		OutputTokens:    w.CompletionTokens,
+		TotalTokens:     w.TotalTokens,
+		CachedTokens:    w.PromptTokensDetails.CachedTokens,
+		ReasoningTokens: w.CompletionTokensDetails.ReasoningTokens,
+	}
 }
 
 // ChatResult contains the response and any tool calls
@@ -125,6 +160,11 @@ type ChatResult struct {
 	Content   string
 	Reasoning string
 	ToolCalls []ToolCall
+	// Usage is nil if the API didn't report any.
+	Usage *usage.Usage
+	// FirstToken is the time from the request to the first reasoning,
+	// content or tool call; nil if none arrived.
+	FirstToken *time.Duration
 }
 
 // StreamHandler receives the response as it arrives. Reasoning is delivered
@@ -204,7 +244,8 @@ func (c *Client) ListModels() ([]Model, error) {
 	return out.Data, nil
 }
 
-// ChatStream sends a chat request and streams the response
+// ChatStream sends a chat request and streams the response. If the stream
+// breaks off, it returns what arrived together with the error.
 func (c *Client) ChatStream(model string, messages []Message, temperature float64, tools []Tool, h StreamHandler) (*ChatResult, error) {
 	req := ChatRequest{
 		Model:       model,
@@ -212,6 +253,8 @@ func (c *Client) ChatStream(model string, messages []Message, temperature float6
 		Temperature: temperature,
 		Stream:      true,
 		Tools:       tools,
+
+		StreamOptions: StreamOptions{IncludeUsage: true},
 	}
 
 	body, err := json.Marshal(req)
@@ -229,6 +272,7 @@ func (c *Client) ChatStream(model string, messages []Message, temperature float6
 		return nil, err
 	}
 
+	start := time.Now()
 	resp, err := http.DefaultClient.Do(httpReq)
 	if err != nil {
 		return nil, err
@@ -239,6 +283,9 @@ func (c *Client) ChatStream(model string, messages []Message, temperature float6
 		body, _ := io.ReadAll(resp.Body)
 		return nil, fmt.Errorf("API error %d: %s", resp.StatusCode, string(body))
 	}
+
+	var tokens *usage.Usage
+	var firstToken *time.Duration
 
 	// Parse SSE stream
 	var fullContent, fullReasoning strings.Builder
@@ -270,8 +317,10 @@ func (c *Client) ChatStream(model string, messages []Message, temperature float6
 				break
 			}
 			return &ChatResult{
-				Content:   fullContent.String(),
-				Reasoning: fullReasoning.String(),
+				Content:    fullContent.String(),
+				Reasoning:  fullReasoning.String(),
+				Usage:      tokens,
+				FirstToken: firstToken,
 			}, err
 		}
 
@@ -290,8 +339,18 @@ func (c *Client) ChatStream(model string, messages []Message, temperature float6
 			continue
 		}
 
+		if chunk.Usage != nil {
+			tokens = chunk.Usage.usage()
+		}
+
 		if len(chunk.Choices) > 0 {
 			delta := chunk.Choices[0].Delta
+
+			if firstToken == nil && (delta.Content != "" || delta.ReasoningContent != "" ||
+				delta.Reasoning != "" || len(delta.ToolCalls) > 0) {
+				d := time.Since(start)
+				firstToken = &d
+			}
 
 			// Reasoning the server already separated for us
 			if thinking.readsField() {
@@ -347,8 +406,10 @@ func (c *Client) ChatStream(model string, messages []Message, temperature float6
 	}
 
 	return &ChatResult{
-		Content:   fullContent.String(),
-		Reasoning: fullReasoning.String(),
-		ToolCalls: resultToolCalls,
+		Content:    fullContent.String(),
+		Reasoning:  fullReasoning.String(),
+		ToolCalls:  resultToolCalls,
+		Usage:      tokens,
+		FirstToken: firstToken,
 	}, nil
 }

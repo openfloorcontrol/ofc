@@ -288,7 +288,7 @@ The floor runs an HTTP API server for external integration. Everything about a f
 
 ### SSE Event Protocol
 
-The `GET /api/v1/floors/{f}/sessions/:id/events` endpoint streams Server-Sent Events as JSON. This is the integration point for building custom frontends. Each event has a `type` field:
+The `GET /api/v1/floors/{f}/sessions/:id/events` endpoint streams Server-Sent Events as JSON. This is the integration point for building custom frontends. Each event has a `type` and a `time` (UTC, RFC 3339 with microseconds); events of sub-rooms have a `room_id`. Durations are in milliseconds. What isn't known is `null`, see [timings and token usage](TESTING.md#timings-and-token-usage).
 
 **Message lifecycle:**
 
@@ -301,14 +301,15 @@ The `GET /api/v1/floors/{f}/sessions/:id/events` endpoint streams Server-Sent Ev
 | `tool_call_started` | `agent_id`, `id`, `title`, `arguments` | Agent started a tool call; sent again for the same `id` if the agent refines it |
 | `tool_call_output` | `agent_id`, `id`, `output` | Incremental output from a running tool |
 | `tool_call_result` | `agent_id`, `id`, `title`, `arguments`, `output`, `duration_ms` | Tool call ended, successfully or not |
-| `agent_finished` | `agent_id` | Agent finished streaming (end of turn) |
+| `model_call` | `agent_id`, `model`, `duration_ms`, `first_token_ms`, `usage` | An LLM agent's request to its model ended |
+| `agent_finished` | `agent_id`, `duration_ms`, `usage` | Agent's turn ended; its message, pass or error follows |
 | `message_posted` | `message` | Final message posted to chat (with `from`, `content`, `tool_interactions`, `attachments`) |
 
 **Turn-taking:**
 
 | Event | Fields | Description |
 |-------|--------|-------------|
-| `address_decided` | `kind`, `agent_id`, `reason` | Whom the last message addresses (`call`, `chime`, `nobody`), with floor control's reason |
+| `address_decided` | `kind`, `agent_id`, `reason`, `duration_ms`, and if a model decided `model`, `usage` | Whom the last message addresses (`call`, `chime`, `nobody`), with floor control's reason |
 | `agent_passed` | `agent_id` | Agent declined to respond (`[PASS]`) |
 | `agent_error` | `agent_id`, `error` | Agent encountered an error |
 | `awaiting_input` | | The floor is the user's |
@@ -327,7 +328,7 @@ The `GET /api/v1/floors/{f}/sessions/:id/events` endpoint streams Server-Sent Ev
 |-------|--------|-------------|
 | `furniture_updated` | `name` | A furniture's state changed (refresh task boards, file lists, etc.) |
 
-A typical agent turn produces: `agent_label` → `token`*→ (`tool_call_started` → `tool_call_output`* → `tool_call_result`)*→ `token`* → `agent_finished` → `message_posted`.
+A typical turn of an LLM agent produces: `agent_started` → `agent_label` → (`token`* → `model_call` → (`tool_call_started` → `tool_call_result`)*)* → `agent_finished` → `message_posted`. ACP agents make their model calls themselves: their turns have no `model_call`, but may have `tool_call_output`.
 
 ## Examples
 

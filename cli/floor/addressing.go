@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/openfloorcontrol/ofc/blueprint"
+	"github.com/openfloorcontrol/ofc/usage"
 )
 
 // AddressKind is what the last message of a room does to the floor.
@@ -26,6 +27,9 @@ type Address struct {
 	Kind    AddressKind
 	AgentID string // the called or chiming agent; "@user" for a call to the user
 	Reason  string // why, for debug output
+
+	Model string       // the model that was asked; empty if none was
+	Usage *usage.Usage // of asking Model; nil if unknown
 }
 
 // AddressRequest is what an Addresser decides on.

@@ -162,11 +162,6 @@ func (t *TUIFrontend) RunLoop(fl *floor.Floor, initialPrompt string) error {
 				}
 				t.logStreamEvent(e.Event)
 
-			case floor.AgentFinished:
-				if t.program != nil {
-					t.program.Send(tuiDisplayMsg{Event: floor.AgentDone{AgentID: e.AgentID}})
-				}
-
 			case floor.AgentPassedEvent:
 				if t.program != nil {
 					t.program.Send(tuiPassedMsg{AgentID: e.AgentID})
@@ -405,8 +400,6 @@ func (m *tuiModel) handleDisplayEvent(ev floor.Event) (tea.Model, tea.Cmd) {
 			}
 			m.appendContent(fmt.Sprintf("%s  %s%s\n", Dim, display, Reset))
 		}
-	case floor.AgentDone:
-		m.appendContent("\n")
 	}
 	return m, nil
 }

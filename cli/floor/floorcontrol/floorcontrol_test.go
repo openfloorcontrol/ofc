@@ -59,6 +59,30 @@ func TestDecideAsksAgainOnAnInvalidAnswer(t *testing.T) {
 	}
 }
 
+// The usage of a decision is the sum over its attempts, and unknown if
+// one attempt's is.
+func TestDecideUsage(t *testing.T) {
+	usage := `{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105}`
+	for _, reported := range []bool{true, false} {
+		second := llmtest.Response{Content: "nobody"}
+		if reported {
+			second.Usage = usage
+		}
+		a, _ := addresser(t, blueprint.FloorControl{Retries: 1},
+			llmtest.Response{Content: "Hm.", Usage: usage}, second)
+		addr := a.Decide(shop("@user: hi")).Address
+		if addr.Model != "router" {
+			t.Errorf("model = %q", addr.Model)
+		}
+		switch {
+		case !reported && addr.Usage != nil:
+			t.Errorf("usage = %+v, want unknown", addr.Usage)
+		case reported && (addr.Usage == nil || *addr.Usage.InputTokens != 200 || *addr.Usage.TotalTokens != 210):
+			t.Errorf("usage = %+v, want the sum", addr.Usage)
+		}
+	}
+}
+
 // The model learns who answers a user message that addresses nobody, as
 // long as that agent may speak.
 func TestPromptNamesTheDefaultAgent(t *testing.T) {

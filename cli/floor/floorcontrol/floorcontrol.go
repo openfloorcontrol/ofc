@@ -10,6 +10,7 @@ import (
 	"github.com/openfloorcontrol/ofc/blueprint"
 	"github.com/openfloorcontrol/ofc/floor"
 	llmsdk "github.com/openfloorcontrol/ofc/llm"
+	"github.com/openfloorcontrol/ofc/usage"
 )
 
 // DefaultPrompt is the general part of the instructions; the
@@ -74,6 +75,15 @@ func (a *Addresser) Decide(req floor.AddressRequest) Result {
 	if len(req.History) == 0 {
 		return Result{Address: floor.Address{Kind: floor.AddressNobody}, Valid: true}
 	}
+	var tokens []*usage.Usage // one per attempt
+	res := a.ask(req, func(u *usage.Usage) { tokens = append(tokens, u) })
+	res.Address.Model, res.Address.Usage = a.model, usage.Sum(tokens)
+	return res
+}
+
+// ask asks the model until it gives a valid answer or the retries are
+// used up, reporting the usage of every attempt.
+func (a *Addresser) ask(req floor.AddressRequest, report func(*usage.Usage)) Result {
 	opts := options(req)
 	messages := []llmsdk.Message{
 		{Role: "system", Content: a.systemPrompt(req, opts)},
@@ -89,6 +99,11 @@ func (a *Addresser) Decide(req floor.AddressRequest) Result {
 					strings.Join(opts, ", ") + ". Then give a short reason on the second line."})
 		}
 		out, err := a.client.ChatStream(a.model, messages, 0, nil, llmsdk.StreamHandler{})
+		if out != nil {
+			report(out.Usage)
+		} else {
+			report(nil)
+		}
 		if err != nil {
 			res.Err = err
 			res.Address = floor.Address{Kind: floor.AddressNobody, Reason: fmt.Sprintf("floor control model failed: %v", err)}

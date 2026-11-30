@@ -6,12 +6,38 @@ import (
 	"fmt"
 	"math"
 	"time"
+
+	"github.com/openfloorcontrol/ofc/usage"
 )
 
-// EventJSON converts a ChatEvent to a JSON-serializable map.
-// Returns nil for events that should not be serialized (e.g.
-// UserCommandEvent). Used by the SSE endpoint and the JSON frontend.
-func EventJSON(ev ChatEvent) map[string]interface{} {
+// EventJSON converts an event to a JSON-serializable map: its type, time,
+// room_id (for sub-rooms) and own fields. Returns nil for events that
+// should not be serialized (e.g. UserCommandEvent). Used by the SSE
+// endpoint and the JSON frontend.
+func EventJSON(tagged TaggedEvent) map[string]interface{} {
+	payload := chatEventJSON(tagged.Event)
+	if payload == nil {
+		return nil
+	}
+	payload["time"] = EventTime(tagged.Time)
+	if tagged.RoomID != "" {
+		payload["room_id"] = tagged.RoomID
+	}
+	return payload
+}
+
+// EventTime is the time of an event as EventJSON writes it: UTC in RFC
+// 3339 with microseconds, which sorts as text; nil if t is zero.
+func EventTime(t time.Time) *string {
+	if t.IsZero() {
+		return nil
+	}
+	s := t.UTC().Format("2006-01-02T15:04:05.000000Z")
+	return &s
+}
+
+// chatEventJSON is the type and own fields of an event.
+func chatEventJSON(ev ChatEvent) map[string]interface{} {
 	switch e := ev.(type) {
 	case MessagePosted:
 		return map[string]interface{}{
@@ -69,6 +95,15 @@ func EventJSON(ev ChatEvent) map[string]interface{} {
 				"agent_id": se.AgentID,
 				"token":    se.Token,
 			}
+		case ModelCall:
+			return map[string]interface{}{
+				"type":           "model_call",
+				"agent_id":       se.AgentID,
+				"model":          se.Model,
+				"duration_ms":    durationMS(se.Duration),
+				"first_token_ms": durationMS(se.FirstToken),
+				"usage":          se.Usage,
+			}
 		case FurnitureUpdated:
 			return map[string]interface{}{
 				"type": "furniture_updated",
@@ -79,8 +114,10 @@ func EventJSON(ev ChatEvent) map[string]interface{} {
 		}
 	case AgentFinished:
 		return map[string]interface{}{
-			"type":     "agent_finished",
-			"agent_id": e.AgentID,
+			"type":        "agent_finished",
+			"agent_id":    e.AgentID,
+			"duration_ms": durationMS(e.Duration),
+			"usage":       e.Usage,
 		}
 	case AgentPassedEvent:
 		return map[string]interface{}{
@@ -110,12 +147,18 @@ func EventJSON(ev ChatEvent) map[string]interface{} {
 	case SessionStopped:
 		return map[string]interface{}{"type": "session_stopped"}
 	case AddressDecided:
-		return map[string]interface{}{
-			"type":     "address_decided",
-			"kind":     string(e.Address.Kind),
-			"agent_id": e.Address.AgentID,
-			"reason":   e.Address.Reason,
+		payload := map[string]interface{}{
+			"type":        "address_decided",
+			"kind":        string(e.Address.Kind),
+			"agent_id":    e.Address.AgentID,
+			"reason":      e.Address.Reason,
+			"duration_ms": durationMS(e.Duration),
 		}
+		if e.Address.Model != "" {
+			payload["model"] = e.Address.Model
+			payload["usage"] = e.Address.Usage
+		}
+		return payload
 	default:
 		return nil
 	}
@@ -144,8 +187,12 @@ type eventJSON struct {
 	Kind    string `json:"kind"`
 	Reason  string `json:"reason"`
 
-	Arguments  json.RawMessage `json:"arguments"`
-	DurationMS *float64        `json:"duration_ms"`
+	Time         time.Time       `json:"time"`
+	Arguments    json.RawMessage `json:"arguments"`
+	Model        string          `json:"model"`
+	DurationMS   *float64        `json:"duration_ms"`
+	FirstTokenMS *float64        `json:"first_token_ms"`
+	Usage        *usage.Usage    `json:"usage"`
 }
 
 // durationMS is d in milliseconds, to the microsecond; nil stays nil.
@@ -167,8 +214,7 @@ func parseMS(ms *float64) *time.Duration {
 }
 
 // ParseEventJSON is the inverse of EventJSON: it decodes one serialized
-// event, including the room_id the SSE stream adds for sub-rooms.
-// AgentErrorEvent comes back with only its message (Partial is not
+// event. AgentErrorEvent comes back with only its message (Partial is not
 // serialized).
 func ParseEventJSON(data []byte) (TaggedEvent, error) {
 	var j eventJSON
@@ -204,10 +250,13 @@ func ParseEventJSON(data []byte) (TaggedEvent, error) {
 			Arguments: j.Arguments, Output: j.Output, Duration: parseMS(j.DurationMS)}}
 	case "agent_label":
 		ev = StreamEvent{Event: AgentLabel{AgentID: j.AgentID}}
+	case "model_call":
+		ev = StreamEvent{Event: ModelCall{AgentID: j.AgentID, Model: j.Model,
+			Duration: parseMS(j.DurationMS), FirstToken: parseMS(j.FirstTokenMS), Usage: j.Usage}}
 	case "furniture_updated":
 		ev = StreamEvent{Event: FurnitureUpdated{Name: j.Name}}
 	case "agent_finished":
-		ev = AgentFinished{AgentID: j.AgentID}
+		ev = AgentFinished{AgentID: j.AgentID, Duration: parseMS(j.DurationMS), Usage: j.Usage}
 	case "agent_passed":
 		ev = AgentPassedEvent{AgentID: j.AgentID}
 	case "agent_error":
@@ -223,9 +272,10 @@ func ParseEventJSON(data []byte) (TaggedEvent, error) {
 	case "session_stopped":
 		ev = SessionStopped{}
 	case "address_decided":
-		ev = AddressDecided{Address: Address{Kind: AddressKind(j.Kind), AgentID: j.AgentID, Reason: j.Reason}}
+		ev = AddressDecided{Duration: parseMS(j.DurationMS), Address: Address{Kind: AddressKind(j.Kind),
+			AgentID: j.AgentID, Reason: j.Reason, Model: j.Model, Usage: j.Usage}}
 	default:
 		return TaggedEvent{}, fmt.Errorf("unknown event type %q", j.Type)
 	}
-	return TaggedEvent{RoomID: j.RoomID, Event: ev}, nil
+	return TaggedEvent{RoomID: j.RoomID, Time: j.Time, Event: ev}, nil
 }

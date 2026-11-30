@@ -4,6 +4,7 @@ import (
 	"github.com/openfloorcontrol/ofc/blueprint"
 	acpclient "github.com/openfloorcontrol/ofc/acp"
 	"github.com/openfloorcontrol/ofc/furniture"
+	"github.com/openfloorcontrol/ofc/usage"
 )
 
 // AgentTurn is the per-turn capability handle passed to Agent.Run. It
@@ -27,10 +28,15 @@ type AgentTurn interface {
 	// this session.
 	AttachmentData(id string) ([]byte, error)
 
-	// Emit results into the bound room.
+	// Emit results into the bound room. A Reply, or a Status with an
+	// AgentPassedEvent or AgentErrorEvent, ends the turn: an AgentFinished
+	// precedes it.
 	Stream(ev Event)
 	Status(ev ChatEvent)
 	Reply(msg ChatMessage)
+	// ReportUsage adds the tokens of a part of the turn (nil if unknown)
+	// to the usage in the turn's AgentFinished.
+	ReportUsage(u *usage.Usage)
 
 	// Capabilities reachable from this turn. Furniture returns only
 	// furniture the agent lists in its blueprint entry.

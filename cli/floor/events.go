@@ -3,6 +3,8 @@ package floor
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/openfloorcontrol/ofc/usage"
 )
 
 // Event is the base interface for streaming/display events that flow
@@ -21,13 +23,6 @@ type Event interface {
 // debug output, etc.). Used by frontends to display non-chat status.
 type SystemInfo struct {
 	Text string
-}
-
-// AgentDone is a display marker the TUI uses to add a newline after an
-// agent finishes streaming. Sent by the TUI's background goroutine to
-// its Bubble Tea model in response to AgentFinished (chat.go).
-type AgentDone struct {
-	AgentID string
 }
 
 // --- Stream events (agent → frontend, bypass controller) ---
@@ -77,21 +72,38 @@ type AgentLabel struct {
 	AgentID string
 }
 
+// ModelCall is emitted when a request of an LLM agent to its model ends,
+// successfully or not. A turn has several if the agent calls tools.
+type ModelCall struct {
+	AgentID    string
+	Model      string
+	Duration   *time.Duration
+	FirstToken *time.Duration // until the first reasoning, content or tool call; nil if none arrived
+	Usage      *usage.Usage   // nil if unknown
+}
+
 // FurnitureUpdated is emitted when a furniture's state may have changed (after a Call).
 type FurnitureUpdated struct {
 	Name string // furniture name (e.g. "tasks")
 }
 
-// TaggedEvent wraps a ChatEvent with a room identifier.
-// RoomID is "" for the main room.
+// TimedEvent is a ChatEvent and when it happened.
+type TimedEvent struct {
+	Time  time.Time
+	Event ChatEvent
+}
+
+// TaggedEvent is a ChatEvent with its room and when it happened. RoomID
+// is "" for the main room. Time is zero if not known.
 type TaggedEvent struct {
 	RoomID string
+	Time   time.Time
 	Event  ChatEvent
 }
 
 // Seal the interface — only floor package types can implement Event.
 func (SystemInfo) eventMarker()       {}
-func (AgentDone) eventMarker()        {}
+func (ModelCall) eventMarker()        {}
 func (TokenStreamed) eventMarker()    {}
 func (ThoughtStreamed) eventMarker()  {}
 func (ToolCallStarted) eventMarker()  {}

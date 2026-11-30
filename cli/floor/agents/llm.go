@@ -57,6 +57,7 @@ func (a *LLMAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 		default:
 		}
 
+		start := time.Now()
 		result, err := client.ChatStream(a.agent.Model, messages, a.agent.Temperature, tools,
 			llmsdk.StreamHandler{
 				OnToken: func(token string) {
@@ -66,6 +67,12 @@ func (a *LLMAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 					turn.Stream(floor.ThoughtStreamed{AgentID: a.agent.ID, Token: token})
 				},
 			})
+		call := floor.ModelCall{AgentID: a.agent.ID, Model: a.agent.Model, Duration: ptr(time.Since(start))}
+		if result != nil {
+			call.FirstToken, call.Usage = result.FirstToken, result.Usage
+		}
+		turn.Stream(call)
+		turn.ReportUsage(call.Usage)
 		if err != nil {
 			turn.Status(floor.AgentErrorEvent{
 				AgentID: a.agent.ID,
@@ -130,6 +137,8 @@ func (a *LLMAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 	})
 	return nil
 }
+
+func ptr[T any](v T) *T { return &v }
 
 // thinkingConfig maps the agent's blueprint settings onto the client's
 // reasoning separation. An unset mode means auto.
@@ -340,13 +349,13 @@ func (a *LLMAgent) runCall(turn floor.AgentTurn, call llmsdk.ToolCall, title str
 
 	start := time.Now()
 	output, err := run()
-	duration := time.Since(start)
+	duration := ptr(time.Since(start))
 	if err != nil {
 		output = fmt.Sprintf("[ERROR: %v]", err)
 	}
 
 	turn.Stream(floor.ToolCallResult{AgentID: a.agent.ID, ID: call.ID, Title: title,
-		Arguments: args, Output: output, Duration: &duration})
+		Arguments: args, Output: output, Duration: duration})
 	return expandedCall{Call: call, Title: title, Output: output}
 }
 

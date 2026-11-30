@@ -233,7 +233,7 @@ func (s *Session) StartUnified() <-chan TaggedEvent {
 
 	go func() {
 		for ev := range s.MainRoom.Events() {
-			s.unified <- TaggedEvent{RoomID: "", Event: ev}
+			s.unified <- TaggedEvent{RoomID: "", Time: ev.Time, Event: ev.Event}
 		}
 		close(s.unified)
 	}()
@@ -246,7 +246,7 @@ func (s *Session) StartUnified() <-chan TaggedEvent {
 func (s *Session) forwardRoomEvents(room *Room) {
 	for ev := range room.Events() {
 		if s.unified != nil {
-			s.unified <- TaggedEvent{RoomID: room.ID, Event: ev}
+			s.unified <- TaggedEvent{RoomID: room.ID, Time: ev.Time, Event: ev.Event}
 		}
 	}
 }

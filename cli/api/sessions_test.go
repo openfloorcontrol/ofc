@@ -176,6 +176,44 @@ func TestSSEReplaysAfterLastEventID(t *testing.T) {
 	}
 }
 
+// A replayed message has the same time as when it was live.
+func TestSSEReplayKeepsTheTime(t *testing.T) {
+	f := newTestFloor(&blueprint.Blueprint{Name: "test"}, nil)
+	base := startTestAPI(t, f)
+	sess := f.DefaultSession()
+	events := sess.Subscribe()
+	sess.Start()
+	sess.MainRoom.Post(floor.ChatMessage{From: "@user", Content: "one"})
+	live := *floor.EventTime((<-events).Time)
+	sess.Unsubscribe(events)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", sessionURL(base, f)+"/events?last_event_id=0", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("SSE connect: %v", err)
+	}
+	defer resp.Body.Close()
+	lines := bufio.NewScanner(resp.Body)
+	for lines.Scan() {
+		data, ok := strings.CutPrefix(lines.Text(), "data: ")
+		if !ok {
+			continue
+		}
+		var ev struct{ Type, Time string }
+		json.Unmarshal([]byte(data), &ev)
+		if ev.Type != "message_posted" {
+			continue
+		}
+		if ev.Time != live {
+			t.Errorf("replayed time = %s, live %s", ev.Time, live)
+		}
+		return
+	}
+	t.Error("no message replayed")
+}
+
 func TestUnknownSessionIs404(t *testing.T) {
 	f := newTestFloor(&blueprint.Blueprint{Name: "test"}, nil)
 	base := startTestAPI(t, f)

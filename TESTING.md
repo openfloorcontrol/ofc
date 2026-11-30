@@ -12,7 +12,7 @@ The `--json` flag outputs all floor events as JSONL (one JSON object per line) t
 ofc run -f blueprint.yaml "add a task for testing" --json > run.jsonl
 ```
 
-Each line is a self-contained event:
+Each line is a self-contained event (shown without its `time`):
 
 ```jsonl
 {"type":"floor_started","name":"my-floor","agents":["@planner","@coder"],"furniture":["tasks"]}
@@ -22,7 +22,7 @@ Each line is a self-contained event:
 {"type":"token","agent_id":"@planner","token":"Let me "}
 {"type":"tool_call_started","agent_id":"@planner","id":"tc1","title":"tasks.add_task","arguments":{"title":"testing"}}
 {"type":"tool_call_result","agent_id":"@planner","id":"tc1","title":"tasks.add_task","arguments":{"title":"testing"},"output":"{...}","duration_ms":0.412}
-{"type":"agent_finished","agent_id":"@planner"}
+{"type":"agent_finished","agent_id":"@planner","duration_ms":1840.2,"usage":{"input_tokens":820,"output_tokens":45,"total_tokens":865,"cached_tokens":null,"reasoning_tokens":null}}
 {"type":"message_posted","message":{"from":"@planner","content":"I've added the task."}}
 {"type":"floor_stopped"}
 ```
@@ -36,6 +36,39 @@ the raw text if a model's arguments aren't valid JSON, or `null` if they are not
 known. An ACP agent may send the arguments after the call started, so read them
 from `tool_call_result`. The output of a failed call starts with `[ERROR: `.
 `duration_ms` is `null` if the agent reported the call only once it had ended.
+
+### Timings and token usage
+
+Every event has a `time`, when it happened: UTC in RFC 3339 with microseconds,
+so times sort as text. Durations are in milliseconds.
+
+| Event | Has | Covers |
+|---|---|---|
+| `model_call` | `model`, `duration_ms`, `first_token_ms`, `usage` | one request of an LLM agent to its model; `first_token_ms` is the time to the first reasoning, content or tool call |
+| `tool_call_result` | `duration_ms` | one tool call |
+| `agent_finished` | `duration_ms`, `usage` | an agent's whole turn, also if it passes or fails |
+| `address_decided` | `duration_ms`, and `model`, `usage` if a model decided | one floor control decision with its retries |
+
+`usage` has `input_tokens`, `output_tokens`, `total_tokens`, `cached_tokens` and
+`reasoning_tokens`. **`null` means unknown; 0 means the provider reported 0.**
+`usage` itself is `null` if nothing was reported. Sums are unknown where one of
+their parts is: a turn with one model call without `cached_tokens` has
+`"cached_tokens": null`.
+
+Counts are passed on as reported. Providers and agents differ in whether input
+tokens include cached ones, and an ACP agent may report only part of its turn.
+Requests to models always ask for usage (`stream_options.include_usage`).
+
+`jq`'s `add` counts `null` as 0, so check for it when summing:
+
+```bash
+# All tokens of the run, null if any are unknown. A turn's usage includes its model calls.
+jq -s '[.[] | select(.type == "agent_finished" or .model != null and .type == "address_decided")
+  | .usage.total_tokens] | if any(. == null) then null else add end' run.jsonl
+
+# Where did the time go?
+jq -c 'select(.duration_ms != null) | [.type, .agent_id, .title, .duration_ms]' run.jsonl
+```
 
 ### Quick checks with jq
 

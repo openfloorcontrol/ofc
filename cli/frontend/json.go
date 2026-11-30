@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"time"
 
 	"github.com/openfloorcontrol/ofc/floor"
 )
@@ -28,7 +29,9 @@ func NewJSON(logFile string, debug bool) *JSONFrontend {
 	}
 }
 
+// emit writes an event of the frontend's own, which happens now.
 func (j *JSONFrontend) emit(payload map[string]interface{}) {
+	payload["time"] = floor.EventTime(time.Now())
 	j.encoder.Encode(payload)
 }
 
@@ -82,11 +85,8 @@ func (j *JSONFrontend) RunLoop(client SessionClient, initial Prompt) error {
 	oneShot := initial.oneShot()
 
 	for tagged := range events {
-		if payload := floor.EventJSON(tagged.Event); payload != nil {
-			if tagged.RoomID != "" {
-				payload["room_id"] = tagged.RoomID
-			}
-			j.emit(payload)
+		if payload := floor.EventJSON(tagged); payload != nil {
+			j.encoder.Encode(payload)
 		}
 
 		switch tagged.Event.(type) {

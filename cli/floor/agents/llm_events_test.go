@@ -2,6 +2,7 @@ package agents_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/openfloorcontrol/ofc/floor/agents"
 	"github.com/openfloorcontrol/ofc/furniture"
 	"github.com/openfloorcontrol/ofc/llm/llmtest"
+	"github.com/openfloorcontrol/ofc/usage"
 )
 
 // llmEvents runs one turn of an LLM agent with a task board against a
@@ -31,7 +33,7 @@ func llmEvents(t *testing.T, script ...llmtest.Response) []floor.ChatEvent {
 	go func() {
 		var events []floor.ChatEvent
 		for ev := range sess.MainRoom.Events() {
-			events = append(events, ev)
+			events = append(events, ev.Event)
 		}
 		done <- events
 	}()
@@ -93,5 +95,93 @@ func TestToolCallEvents(t *testing.T) {
 		if order[i] != want[i] {
 			t.Errorf("event %d = %q, want %q", i, order[i], want[i])
 		}
+	}
+}
+
+// finished returns the turn's AgentFinished, which must come right before the
+// event that ended the turn.
+func finished(t *testing.T, events []floor.ChatEvent) floor.AgentFinished {
+	t.Helper()
+	if len(events) < 2 {
+		t.Fatalf("events = %v", events)
+	}
+	fin, ok := events[len(events)-2].(floor.AgentFinished)
+	if !ok {
+		t.Fatalf("event before the last is %T, want AgentFinished", events[len(events)-2])
+	}
+	if fin.Duration == nil {
+		t.Error("AgentFinished has no duration")
+	}
+	return fin
+}
+
+func usageJSON(u *usage.Usage) string {
+	data, _ := json.Marshal(u)
+	return string(data)
+}
+
+// Every request of a turn is a model call with its usage; the turn has
+// their sum.
+func TestModelCallEvents(t *testing.T) {
+	events := llmEvents(t,
+		llmtest.Response{
+			ToolCalls: []llmtest.Call{{Name: "tasks__list_tasks"}},
+			Usage:     `{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12,"prompt_tokens_details":{"cached_tokens":0}}`,
+		},
+		llmtest.Response{
+			Content: "None.",
+			Usage: `{"prompt_tokens":20,"completion_tokens":3,"total_tokens":23,"prompt_tokens_details":{"cached_tokens":8},` +
+				`"completion_tokens_details":{"reasoning_tokens":1}}`,
+		})
+
+	calls := streamed[floor.ModelCall](events)
+	if len(calls) != 2 {
+		t.Fatalf("got %d model calls, want 2", len(calls))
+	}
+	for _, c := range calls {
+		if c.AgentID != "@a" || c.Model != "m" || c.Duration == nil || c.FirstToken == nil || *c.FirstToken > *c.Duration {
+			t.Errorf("model call = %+v", c)
+		}
+	}
+	want := `{"input_tokens":10,"output_tokens":2,"total_tokens":12,"cached_tokens":0,"reasoning_tokens":null}`
+	if got := usageJSON(calls[0].Usage); got != want {
+		t.Errorf("first call: usage = %s, want %s", got, want)
+	}
+	want = `{"input_tokens":30,"output_tokens":5,"total_tokens":35,"cached_tokens":8,"reasoning_tokens":null}`
+	if got := usageJSON(finished(t, events).Usage); got != want {
+		t.Errorf("turn: usage = %s, want %s", got, want)
+	}
+}
+
+func TestUsageUnknownIfNotReported(t *testing.T) {
+	events := llmEvents(t, llmtest.Response{Content: "hi"})
+	if calls := streamed[floor.ModelCall](events); len(calls) != 1 || calls[0].Usage != nil {
+		t.Errorf("model calls = %+v, want one with unknown usage", calls)
+	}
+	if u := finished(t, events).Usage; u != nil {
+		t.Errorf("turn: usage = %s, want unknown", usageJSON(u))
+	}
+}
+
+func TestPassFinishesTheTurn(t *testing.T) {
+	events := llmEvents(t, llmtest.Response{Content: "[PASS]",
+		Usage: `{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}`})
+	if u := finished(t, events).Usage; u == nil || *u.TotalTokens != 2 {
+		t.Errorf("usage = %s", usageJSON(u))
+	}
+}
+
+// A failed request is a model call with unknown usage and no first token.
+func TestErrorFinishesTheTurn(t *testing.T) {
+	events := llmEvents(t) // the script is empty: the request fails
+	if _, ok := events[len(events)-1].(floor.AgentErrorEvent); !ok {
+		t.Fatalf("last event = %T", events[len(events)-1])
+	}
+	if u := finished(t, events).Usage; u != nil {
+		t.Errorf("usage = %s, want unknown", usageJSON(u))
+	}
+	calls := streamed[floor.ModelCall](events)
+	if len(calls) != 1 || calls[0].Duration == nil || calls[0].FirstToken != nil || calls[0].Usage != nil {
+		t.Errorf("model calls = %+v", calls)
 	}
 }

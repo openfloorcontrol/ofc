@@ -134,6 +134,10 @@ type Request struct {
 	Stream      bool      `json:"stream"`
 	Tools       []Tool    `json:"tools,omitempty"`
 
+	StreamOptions struct {
+		IncludeUsage bool `json:"include_usage"`
+	} `json:"stream_options"`
+
 	// Authorization is the raw request header, e.g. "Bearer sk-123".
 	Authorization string `json:"-"`
 }
@@ -156,6 +160,11 @@ type Response struct {
 
 	// ToolCalls are emitted after the text, each as its own frame.
 	ToolCalls []Call
+
+	// Usage is the JSON of a usage object, sent in a last frame without
+	// choices if the request has stream_options.include_usage. Empty
+	// sends none.
+	Usage string
 }
 
 func (r Response) frames() []string {
@@ -223,6 +232,9 @@ func (m *Mock) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	m.next++
 	m.mu.Unlock()
 
+	if !req.StreamOptions.IncludeUsage {
+		resp.Usage = ""
+	}
 	writeStream(w, req.Model, resp)
 }
 
@@ -314,6 +326,9 @@ func writeStream(w http.ResponseWriter, model string, resp Response) {
 		finish = "tool_calls"
 	}
 	send(wireDelta{}, finish)
+	if resp.Usage != "" {
+		fmt.Fprintf(w, "data: {\"choices\":[],\"usage\":%s}\n\n", resp.Usage)
+	}
 	fmt.Fprint(w, "data: [DONE]\n\n")
 	if flusher != nil {
 		flusher.Flush()

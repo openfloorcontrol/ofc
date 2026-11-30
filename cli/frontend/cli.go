@@ -129,10 +129,6 @@ func (f *CLIFrontend) RunLoop(client SessionClient, initial Prompt) error {
 		case floor.StreamEvent:
 			f.renderStream(e.Event, tagged.RoomID)
 
-		case floor.AgentFinished:
-			f.clearThinking()
-			f.out.Print("\n") // newline after streaming
-
 		case floor.MessagePosted:
 			// An agent's streamed answer is complete: end its line, so
 			// what follows starts after an empty line.

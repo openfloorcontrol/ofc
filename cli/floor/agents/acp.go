@@ -66,7 +66,8 @@ func (a *ACPAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 	}
 	turn.Debug("ACP prompt for %s (%d blocks)", a.agent.ID, len(blocks))
 
-	stopReason, err := subproc.Prompt(ctx, blocks)
+	tokens, err := subproc.Prompt(ctx, blocks)
+	turn.ReportUsage(tokens)
 	if err != nil {
 		turn.Status(floor.AgentErrorEvent{
 			AgentID: a.agent.ID,
@@ -75,7 +76,6 @@ func (a *ACPAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 		})
 		return err
 	}
-	_ = stopReason
 
 	// Convert ACP tool interactions to floor tool interactions
 	var interactions []floor.ToolInteraction
