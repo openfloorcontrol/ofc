@@ -2,7 +2,7 @@ name: blog-coder
 description: "Single coder agent for blog post experiments"
 
 defaults:
-  model: "@ofc-test"   # the mf model tagged ofc-test (mf set <name> tags ofc-test)
+  model: "@ofc-test"   # the mf model tagged ofc-test (mfc set <name> tags ofc-test)
 
 agents:
   - id: "@code"

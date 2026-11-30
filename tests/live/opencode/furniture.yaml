@@ -6,7 +6,7 @@ furniture:
 agents:
   - id: "@oc"
     type: acp
-    command: mf
+    command: mfc
     args: ["run", "opencode", "${OFC_LIVE_MODEL}", "--", "acp"]
     activation: always
     furniture: [tasks]

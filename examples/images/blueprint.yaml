@@ -2,7 +2,7 @@
 # Attach images to your messages and an agent on a vision model looks at them.
 #
 # The model comes from mf's registry and must be marked as taking images:
-#   mf set gemini-3.8-flash vision true
+#   mfc set gemini-3.8-flash vision true
 #
 # Run with:
 #   ofc run -f examples/images/blueprint.yaml                  # then: /attach photo.jpg
