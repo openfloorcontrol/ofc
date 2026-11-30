@@ -336,6 +336,7 @@ A typical agent turn produces: `agent_label` → `token`*→ (`tool_call_started
 | `data-analysis/` | LLM analyst + LLM coder with Docker sandbox |
 | `data-analysis-acp/` | LLM analyst + Claude Code coder with filesystem MCP |
 | `data-analysis-opencode/` | LLM analyst + OpenCode coder with filesystem MCP |
+| `files/` | An agent that answers questions from a folder of files it can only read |
 | `images/` | An agent on a vision model that looks at the images you attach |
 | `taskboard/` | LLM agents with shared task board furniture |
 | `taskboard-acp/` | LLM planner + Claude Code coder with task board |

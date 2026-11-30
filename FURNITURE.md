@@ -104,6 +104,7 @@ type Furniture interface {
 Currently implemented:
 
 - **TaskBoard** (`furniture/taskboard.go`) — in-memory task board with `list_tasks`, `add_task`, `update_task`, `get_task`
+- **Files** (`furniture/files.go`) — read access to one folder with `list_directory`, `read_file`, `read_lines`, `search`; confined to the folder by `os.Root`, without dotfiles and symlinks
 
 ## External MCP Servers
 

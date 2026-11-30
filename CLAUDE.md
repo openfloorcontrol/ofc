@@ -67,6 +67,7 @@ cli/                          # Go module (github.com/openfloorcontrol/ofc)
   furniture/                  # Shared interactive objects
     furniture.go              # Furniture interface + Tool type
     taskboard.go              # Built-in in-memory task board
+    files.go                  # Built-in read access to a folder (os.Root; no dotfiles, no symlinks)
     mcpwrap.go                # WrapAsMCP: Furniture → MCP Server (go-sdk)
     externalmcp.go            # ExternalMCP: spawn MCP subprocess as Furniture
   sandbox/                    # Docker container management for sandboxed execution
@@ -78,6 +79,7 @@ examples/                     # Blueprint examples
   taskboard-acp/              # ACP agent (Claude Code) + taskboard + filesystem MCP
   everything/                 # External MCP test server demo
   taskboard/                  # LLM agents with shared task board
+  files/                      # LLM agent answering from a folder (files furniture, docs/)
   data-analysis/              # LLM agents with Docker sandbox
   data-analysis-acp/          # LLM analyst (fs MCP) + Claude Code coder
   data-analysis-opencode/     # LLM analyst (fs MCP) + OpenCode coder

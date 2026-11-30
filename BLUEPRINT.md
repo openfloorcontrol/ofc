@@ -404,6 +404,30 @@ furniture:
     type: taskboard    # in-memory task board (list, add, update, get)
 ```
 
+### Files
+
+Read access to the text files of one folder:
+
+```yaml
+furniture:
+  - name: docs
+    type: files
+    path: ./docs       # relative to the blueprint; the folder must exist
+    exclude: [node_modules, "*.log", drafts/private]   # optional
+    search: false      # optional: leave out the search tool (default true)
+```
+
+| Tool | Arguments | Description |
+|------|-----------|-------------|
+| `list_directory` | `path`, `recursive`, `max_results`, `from` | Entries as `[DIR] name` / `[FILE] name` lines, relative to the listed directory. A listing that is cut off says which `from` continues it |
+| `read_file` | `path` | A whole file of up to 256 KiB |
+| `read_lines` | `path`, `start`, `end` | Numbered lines of a file of any size |
+| `search` | `regex` or `substring`, `path`, `glob`, `case_sensitive`, `max_results` | Matching lines as `path:line: text`. `regex` is Go (RE2) syntax; `glob` matches file names; case is ignored unless `case_sensitive` |
+
+Paths in arguments are relative to the folder, and nothing outside it can be read. Dotfiles, everything in dot-directories, and symlinks inside the folder are neither listed nor readable. Files ignored by git are served like any other. The read and search tools take text files only; the web UI's file panel also shows images.
+
+`exclude` hides files and directories in the same way, with everything below them. A pattern without `/` matches a name at any depth, one with `/` matches the path from the folder; `*`, `?` and `[...]` are wildcards within a name, `**` is not supported, and case is ignored.
+
 ### Sandbox
 
 A Docker container for running code. Its one tool, `bash`, runs a command in the container:
@@ -466,7 +490,7 @@ With the default `authorization_code` grant, a person consents once: run `ofc au
 | Field | Default | Description |
 |-------|---------|-------------|
 | `name` | *required* | Identifier used in agent `furniture` lists |
-| `type` | *required* | `"taskboard"` (built-in), `"mcp"` (external MCP server) or `"sandbox"` (Docker container) |
+| `type` | *required* | `"taskboard"` (built-in), `"files"` (read a folder), `"mcp"` (external MCP server) or `"sandbox"` (Docker container) |
 | `enabled` | `true` | `false` removes the furniture from the floor — see [Disabling](#disabling-an-agent-or-furniture) |
 | `command` | | Command to launch the MCP server (stdio transport) |
 | `args` | `[]` | Arguments for the command |
@@ -477,6 +501,9 @@ With the default `authorization_code` grant, a person consents once: run `ofc au
 | `image` | `"python:3.11-slim"` | Sandbox: Docker image |
 | `dockerfile` | | Sandbox: Dockerfile to build `image` from |
 | `workspace` | `./workspace` | Sandbox: host directory mounted into the container; relative to the blueprint |
+| `path` | *required for `files`* | Files: the folder to serve; relative to the blueprint |
+| `exclude` | `[]` | Files: patterns of files and directories to hide |
+| `search` | `true` | Files: whether to offer the `search` tool |
 
 ### Agent access
 

@@ -42,8 +42,8 @@ func ResultText(result interface{}) (string, error) {
 }
 
 // FileReader is an optional interface for furniture that can serve raw file data.
-// Only ExternalMCP implements this — used by the API server to serve images
-// and other binary files from MCP filesystem servers.
+// Files and ExternalMCP implement it — used by the API server to serve images
+// and other binary files.
 type FileReader interface {
 	ReadFileRaw(path string) (data []byte, mimeType string, err error)
 }
