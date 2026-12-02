@@ -364,6 +364,10 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tuiStatsMsg:
+		if m.thinking { // a turn without tokens or tool calls
+			m.thinking = false
+			m.replaceThinking("")
+		}
 		if !strings.HasSuffix(m.content.String(), "\n") {
 			m.appendContent("\n")
 		}
@@ -372,17 +376,21 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tuiThinkingMsg:
 		color := m.agentColor(msg.AgentID)
-		m.appendContent(fmt.Sprintf("\n%s%s[%s]:%s %sthinking...%s",
-			Bold, color, msg.AgentID, Reset, Dim, Reset))
+		m.appendContent(fmt.Sprintf("\n%s%s[%s]:%s %s", Bold, color, msg.AgentID, Reset, thinkingMarker))
 		return m, nil
 
 	case tuiPassedMsg:
 		color := m.agentColor(msg.AgentID)
+		m.thinking = false
 		m.replaceThinking(msg.AgentID)
 		m.appendContent(fmt.Sprintf("%s%s[%s]:%s [PASS]\n", Bold, color, msg.AgentID, Reset))
 		return m, nil
 
 	case tuiErrorMsg:
+		if m.thinking {
+			m.thinking = false
+			m.replaceThinking(msg.AgentID)
+		}
 		m.appendContent(fmt.Sprintf("\n%s[ERROR from %s: %v]%s\n", Red, msg.AgentID, msg.Err, Reset))
 		return m, nil
 
@@ -413,7 +421,7 @@ func (m *tuiModel) handleDisplayEvent(ev floor.Event) (tea.Model, tea.Cmd) {
 		// and it is stripped again when the answer starts.
 		if !m.thinking {
 			m.thinking = true
-			m.appendContent(fmt.Sprintf("%sthinking...%s", Dim, Reset))
+			m.appendContent(thinkingMarker)
 		}
 	case floor.ModelRetry:
 		if m.thinking {
@@ -422,8 +430,9 @@ func (m *tuiModel) handleDisplayEvent(ev floor.Event) (tea.Model, tea.Cmd) {
 		}
 		m.appendContent(fmt.Sprintf("%s%s%s\n", Dim, retryText(e), Reset))
 	case floor.AgentLabel:
-		m.thinking = false
-		m.replaceThinking(e.AgentID)
+		// The agent is waiting for its model: the thinking... the turn
+		// started with stays until the first token or tool call.
+		m.thinking = strings.HasSuffix(m.content.String(), thinkingMarker)
 	case floor.TokenStreamed:
 		if m.thinking {
 			m.thinking = false
@@ -468,10 +477,12 @@ func (m *tuiModel) appendContent(text string) {
 	}
 }
 
+// thinkingMarker follows an agent's label while it waits for its model.
+const thinkingMarker = Dim + "thinking..." + Reset
+
 func (m *tuiModel) replaceThinking(agentID string) {
 	content := m.content.String()
-	thinkSuffix := fmt.Sprintf("%sthinking...%s", Dim, Reset)
-	if idx := strings.LastIndex(content, thinkSuffix); idx >= 0 {
+	if idx := strings.LastIndex(content, thinkingMarker); idx >= 0 {
 		content = content[:idx]
 		m.content.Reset()
 		m.content.WriteString(content)

@@ -103,8 +103,8 @@ func (f *CLIFrontend) RunLoop(client SessionClient, initial Prompt) error {
 
 	// If initial prompt, post it as @user (or handle as command)
 	if !initial.Empty() {
-		f.renderStream(floor.AgentLabel{AgentID: "@user"}, "")
-		f.renderStream(floor.TokenStreamed{AgentID: "@user", Token: initial.Text + "\n"}, "")
+		f.printLabel("@user", "")
+		f.out.Print("%s\n", initial.Text)
 		for _, path := range initial.Images {
 			f.out.Print("%s[📎 %s]%s\n", Dim, path, Reset)
 		}
@@ -117,11 +117,18 @@ func (f *CLIFrontend) RunLoop(client SessionClient, initial Prompt) error {
 
 	oneShot := initial.oneShot()
 
+	// The seconds of thinking… count up while nothing arrives.
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+
 	for {
 		var tagged floor.TaggedEvent
 		select {
 		case <-stdinDone:
 			return nil
+		case <-tick.C:
+			f.renderThinking()
+			continue
 		case ev, ok := <-events:
 			if !ok {
 				return nil
@@ -134,6 +141,7 @@ func (f *CLIFrontend) RunLoop(client SessionClient, initial Prompt) error {
 			f.renderStream(e.Event, tagged.RoomID)
 
 		case floor.AgentFinished:
+			f.clearThinking() // a turn without tokens or tool calls
 			if f.stats == nil {
 				f.stats = map[string]string{}
 			}
@@ -287,27 +295,18 @@ func expandPath(p string) string {
 func (f *CLIFrontend) renderStream(ev floor.Event, roomID string) {
 	switch e := ev.(type) {
 	case floor.AgentLabel:
-		f.out.Terminal("\r\033[K") // clear the dispatch "thinking..." line
-		label := e.AgentID
-		if roomID != "" {
-			label = roomID + "/" + e.AgentID
-		}
-		f.thinking = false
-		f.afterTool = false
-		f.agentLabel = fmt.Sprintf("%s%s[%s]:%s ", Bold, f.agentColor(e.AgentID), label, Reset)
-		f.out.Print("%s", f.agentLabel)
+		// The agent is waiting for its model: thinking… until the first
+		// token or tool call.
+		f.printLabel(e.AgentID, roomID)
+		f.startThinking()
 	case floor.ThoughtStreamed:
 		f.endToolOutput()
-		if !f.thinking {
-			f.thinking = true
-			f.thinkingSince = time.Now()
-		}
-		f.out.Terminal("\r\033[K%s%sthinking… (%ds)%s", f.agentLabel, Dim,
-			int(time.Since(f.thinkingSince).Seconds()), Reset)
+		f.startThinking()
 	case floor.ModelRetry:
 		f.endToolOutput()
 		f.clearThinking()
 		f.out.Print("%s%s%s\n%s", Dim, retryText(e), Reset, f.agentLabel)
+		f.startThinking()
 	case floor.TokenStreamed:
 		f.clearThinking()
 		token := e.Token
@@ -359,6 +358,38 @@ func (f *CLIFrontend) endToolOutput() {
 		f.out.Print("\n")
 	}
 	f.out.Print("\n")
+}
+
+// printLabel starts a speaker's line, replacing the dispatch line.
+func (f *CLIFrontend) printLabel(id, roomID string) {
+	f.out.Terminal("\r\033[K") // clear the dispatch "thinking..." line
+	label := id
+	if roomID != "" {
+		label = roomID + "/" + id
+	}
+	f.thinking = false
+	f.afterTool = false
+	f.agentLabel = fmt.Sprintf("%s%s[%s]:%s ", Bold, f.agentColor(id), label, Reset)
+	f.out.Print("%s", f.agentLabel)
+}
+
+// startThinking shows thinking… after the agent label, counting the
+// seconds from now, unless it already does.
+func (f *CLIFrontend) startThinking() {
+	if !f.thinking {
+		f.thinking = true
+		f.thinkingSince = time.Now()
+	}
+	f.renderThinking()
+}
+
+// renderThinking rewrites the thinking… line with the seconds so far.
+func (f *CLIFrontend) renderThinking() {
+	if !f.thinking {
+		return
+	}
+	f.out.Terminal("\r\033[K%s%sthinking… (%ds)%s", f.agentLabel, Dim,
+		int(time.Since(f.thinkingSince).Seconds()), Reset)
 }
 
 // printStats shows the stats of the agent's finished turn in the room, if

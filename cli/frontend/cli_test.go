@@ -31,6 +31,32 @@ func rendered(t *testing.T, events ...floor.Event) string {
 	return string(data)
 }
 
+// From the agent's label on, thinking… shows until the first token, tool
+// call or reasoning.
+func TestCLIThinkingUntilFirstToken(t *testing.T) {
+	label := floor.AgentLabel{AgentID: "@a"}
+	cases := []struct {
+		name   string
+		events []floor.Event
+		want   string // without color codes
+	}{
+		{"token", []floor.Event{label, floor.TokenStreamed{Token: "hi"}},
+			"\r[@a]: \rthinking… (0s)\r[@a]: hi"},
+		{"tool call", []floor.Event{label, floor.ToolCallStarted{Title: "ls"}},
+			"\r[@a]: \rthinking… (0s)\r[@a]: \n  ▶ ls\n"},
+		{"reasoning", []floor.Event{label, floor.ThoughtStreamed{Token: "hm"}, floor.TokenStreamed{Token: "hi"}},
+			"\r[@a]: \rthinking… (0s)\rthinking… (0s)\r[@a]: hi"},
+	}
+	for _, c := range cases {
+		got := ansiRe.ReplaceAllString(rendered(t, c.events...), "")
+		got = strings.ReplaceAll(got, "\x1b[K", "")                   // clearing the line
+		got = strings.ReplaceAll(got, "[@a]: thinking", "thinking") // the label is part of the line
+		if got != c.want {
+			t.Errorf("%s:\ngot  %q\nwant %q", c.name, got, c.want)
+		}
+	}
+}
+
 func TestCLIToolOutput(t *testing.T) {
 	started := floor.ToolCallStarted{Title: "ls"}
 	result := floor.ToolCallResult{Output: "a\nb\n"}
