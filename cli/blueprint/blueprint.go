@@ -3,6 +3,7 @@ package blueprint
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -132,6 +133,13 @@ type Agent struct {
 	// is parsed at load and rendered on every turn — see RenderPrompt.
 	Prompt     string `yaml:"prompt"`
 	PromptFile string `yaml:"prompt_file"`
+	// ResponseFormat is sent as the response_format of an LLM agent's
+	// model calls, e.g. {"type": "json_schema", "json_schema": {…}}.
+	// ResponseFormatFile is a JSON file with it, relative to the
+	// blueprint directory; Load reads it into ResponseFormat.
+	ResponseFormat     map[string]any `yaml:"response_format,omitempty"`
+	ResponseFormatFile string         `yaml:"response_format_file,omitempty"`
+
 	Activation string `yaml:"activation"`
 	// TurnPrompt tells the floor control model when this agent should
 	// get the floor, e.g. "stays out while Hiro talks to the customer".
@@ -144,9 +152,27 @@ type Agent struct {
 	Thinking string `yaml:"thinking,omitempty"`
 	// ThinkingTags overrides the inline tag pair, e.g. ["<think>", "</think>"].
 	ThinkingTags []string `yaml:"thinking_tags,omitempty"`
-	Temperature  float64  `yaml:"temperature"`
-	ToolContext  string   `yaml:"tool_context"`
-	Furniture    []string `yaml:"furniture,omitempty"` // names of the furniture the agent may use
+	// MaxModelCalls is how many requests an LLM agent may make to its
+	// model in one turn: one, plus one after each round of tool calls.
+	// Load sets it from the defaults; see ModelCallLimit.
+	MaxModelCalls *int `yaml:"max_model_calls,omitempty"`
+	// MaxOutputTokens is where the model is cut off in one call,
+	// reasoning included; 0 means no limit. It overrides the model's and
+	// the defaults'. Load resolves the three into OutputLimit.
+	MaxOutputTokens *int `yaml:"max_output_tokens,omitempty"`
+	OutputLimit     int  `yaml:"-"`
+	// ReasoningEffort is how much the model reasons, in the provider's
+	// terms ("low", "high", …); "" leaves it to the model. It overrides
+	// the model's and the defaults'. Load resolves the three into Effort.
+	ReasoningEffort *string `yaml:"reasoning_effort,omitempty"`
+	Effort          string  `yaml:"-"`
+
+	// Temperature is the LLM's sampling temperature; nil sends none,
+	// which leaves it to the model. Load sets it from the model's and the
+	// defaults' if the agent has none.
+	Temperature *float64 `yaml:"temperature,omitempty"`
+	ToolContext string   `yaml:"tool_context"`
+	Furniture   []string `yaml:"furniture,omitempty"` // names of the furniture the agent may use
 
 	// dir is the blueprint directory, used to resolve readfile paths at
 	// render time. tmpl is the parsed prompt template, nil when the prompt
@@ -161,6 +187,77 @@ type Defaults struct {
 	// the models section, else an mf address.
 	Model    string `yaml:"model,omitempty"`
 	Thinking string `yaml:"thinking,omitempty"`
+	// These are for LLM agents; ACP agents run their own loop.
+	MaxModelCalls   *int     `yaml:"max_model_calls,omitempty"`
+	MaxOutputTokens *int     `yaml:"max_output_tokens,omitempty"`
+	ReasoningEffort *string  `yaml:"reasoning_effort,omitempty"`
+	Temperature     *float64 `yaml:"temperature,omitempty"`
+}
+
+// loadResponseFormat reads an agent's response_format_file, and checks
+// its response format: a mapping with a type, for an LLM agent.
+func loadResponseFormat(a *Agent, dir string) error {
+	if a.ResponseFormatFile != "" {
+		if a.ResponseFormat != nil {
+			return fmt.Errorf("agent %s: cannot set both response_format and response_format_file", a.ID)
+		}
+		p := a.ResponseFormatFile
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(dir, p)
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return fmt.Errorf("agent %s: reading response_format_file: %w", a.ID, err)
+		}
+		if err := json.Unmarshal(data, &a.ResponseFormat); err != nil || a.ResponseFormat == nil {
+			return fmt.Errorf("agent %s: response_format_file %s is not a JSON object: %v", a.ID, a.ResponseFormatFile, err)
+		}
+	}
+	if a.ResponseFormat == nil {
+		return nil
+	}
+	if a.Type != "" && a.Type != "llm" {
+		return fmt.Errorf("agent %s: response_format is for LLM agents, not type %s", a.ID, a.Type)
+	}
+	if t, ok := a.ResponseFormat["type"].(string); !ok || t == "" {
+		return fmt.Errorf("agent %s: response_format needs a type, e.g. json_schema or json_object", a.ID)
+	}
+	if _, err := json.Marshal(a.ResponseFormat); err != nil {
+		return fmt.Errorf("agent %s: response_format can't be sent as JSON: %w", a.ID, err)
+	}
+	return nil
+}
+
+// DefaultMaxModelCalls is MaxModelCalls where neither the agent nor the
+// defaults set it.
+const DefaultMaxModelCalls = 10
+
+// ModelCallLimit is how many requests the agent may make to its model in
+// one turn.
+func (a *Agent) ModelCallLimit() int {
+	if a.MaxModelCalls == nil {
+		return DefaultMaxModelCalls
+	}
+	return *a.MaxModelCalls
+}
+
+// resolveModelCallLimits gives LLM agents the limit of the defaults.
+func resolveModelCallLimits(bp *Blueprint) error {
+	if n := bp.Defaults.MaxModelCalls; n != nil && *n < 1 {
+		return fmt.Errorf("defaults: max_model_calls must be 1 or more, got %d", *n)
+	}
+	for i := range bp.Agents {
+		a := &bp.Agents[i]
+		switch {
+		case a.Type != "llm" && a.MaxModelCalls != nil:
+			return fmt.Errorf("agent %s: max_model_calls is for LLM agents, not type %s", a.ID, a.Type)
+		case a.MaxModelCalls != nil && *a.MaxModelCalls < 1:
+			return fmt.Errorf("agent %s: max_model_calls must be 1 or more, got %d", a.ID, *a.MaxModelCalls)
+		case a.Type == "llm" && a.MaxModelCalls == nil:
+			a.MaxModelCalls = bp.Defaults.MaxModelCalls
+		}
+	}
+	return nil
 }
 
 // ModelDef is a model the blueprint defines itself, in its models section.
@@ -174,6 +271,17 @@ type ModelDef struct {
 	// Vision says the model takes images. Agents on a model without it
 	// get a note in place of each image.
 	Vision bool `yaml:"vision,omitempty"`
+	// MaxOutputTokens is where the model is cut off in one call,
+	// reasoning included; 0 means no limit. Agents and floor_control can
+	// override it.
+	MaxOutputTokens *int `yaml:"max_output_tokens,omitempty"`
+	// ReasoningEffort is how much the model reasons, in the provider's
+	// terms; "" leaves it to the model. Agents and floor_control can
+	// override it.
+	ReasoningEffort *string `yaml:"reasoning_effort,omitempty"`
+	// Temperature is the sampling temperature for the model. Agents and
+	// floor_control can override it.
+	Temperature *float64 `yaml:"temperature,omitempty"`
 }
 
 // FurnitureDef configures a piece of furniture on the floor.
@@ -239,6 +347,24 @@ type FloorControl struct {
 	// Prompt replaces the general instructions the model gets; the
 	// participants, their turn prompts and the answer format follow it.
 	Prompt string `yaml:"prompt,omitempty"`
+	// MaxOutputTokens is where the model is cut off in one answer,
+	// reasoning included; 0 means no limit. It overrides the model's;
+	// defaults.max_output_tokens doesn't apply. Load resolves it into
+	// OutputLimit.
+	MaxOutputTokens *int `yaml:"max_output_tokens,omitempty"`
+	OutputLimit     int  `yaml:"-"`
+	// ReasoningEffort is how much the model reasons, in the provider's
+	// terms; "" leaves it to the model. It overrides the model's;
+	// defaults.reasoning_effort doesn't apply. Load resolves it into
+	// Effort.
+	ReasoningEffort *string `yaml:"reasoning_effort,omitempty"`
+	Effort          string  `yaml:"-"`
+	// Temperature is the sampling temperature; unset, it is the model's,
+	// else DefaultFloorControlTemperature, so that the same conversation
+	// is decided the same way. defaults.temperature doesn't apply. Load
+	// resolves it into DecisionTemperature.
+	Temperature         *float64 `yaml:"temperature,omitempty"`
+	DecisionTemperature float64  `yaml:"-"`
 	// MaxAgentTurns is how many agent turns may follow one user message
 	// before the floor goes back to the user; 0 means no limit.
 	MaxAgentTurns int `yaml:"max_agent_turns,omitempty"`
@@ -260,6 +386,10 @@ type FloorControl struct {
 // DefaultFloorControlHistory is how many messages the floor control
 // model sees when floor_control.history is unset.
 const DefaultFloorControlHistory = 3
+
+// DefaultFloorControlTemperature is the floor control model's temperature
+// when neither floor_control nor its model sets one.
+const DefaultFloorControlTemperature = 0.0
 
 // Blueprint is a complete floor configuration: what the floor is. How a
 // floor is run (frontend, ports, session store) is set by ofc's flags.
@@ -406,6 +536,9 @@ func Load(path string) (*Blueprint, error) {
 			}
 			bp.Agents[i].Prompt = string(data)
 		}
+		if err := loadResponseFormat(&bp.Agents[i], bpDir); err != nil {
+			return nil, err
+		}
 
 		// Parse the prompt template now so syntax errors fail the load, and
 		// keep it for rendering on each turn.
@@ -438,9 +571,6 @@ func Load(path string) (*Blueprint, error) {
 		if bp.Agents[i].Thinking == "" {
 			bp.Agents[i].Thinking = bp.Defaults.Thinking
 		}
-		if bp.Agents[i].Temperature == 0 {
-			bp.Agents[i].Temperature = 0.7
-		}
 		if bp.Agents[i].Activation == "" {
 			bp.Agents[i].Activation = "mention"
 		}
@@ -450,6 +580,9 @@ func Load(path string) (*Blueprint, error) {
 		if bp.Agents[i].Type == "" {
 			bp.Agents[i].Type = "llm"
 		}
+	}
+	if err := resolveModelCallLimits(&bp); err != nil {
+		return nil, err
 	}
 
 	if fc := &bp.FloorControl; fc.MaxAgentTurns < 0 || fc.History < 0 || fc.Retries < 0 {

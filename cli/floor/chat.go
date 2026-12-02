@@ -1,6 +1,11 @@
 package floor
 
-import "strings"
+import (
+	"strings"
+	"time"
+
+	"github.com/openfloorcontrol/ofc/usage"
+)
 
 // ChatMessage is a session-level message from any participant.
 type ChatMessage struct {
@@ -34,12 +39,15 @@ type MessagePosted struct {
 // StreamEvent wraps a streaming event (tokens, tool calls) from an agent.
 // These are NOT stored in history — they're ephemeral display events.
 type StreamEvent struct {
-	Event Event // TokenStreamed, ThoughtStreamed, ToolCallStarted, ToolCallResult, AgentLabel
+	Event Event // TokenStreamed, ThoughtStreamed, ToolCallStarted, ToolCallResult, AgentLabel, ModelCall
 }
 
-// AgentFinished is emitted when an agent's Run() completes (with a message).
+// AgentFinished is emitted at the end of an agent's turn, right before
+// its message, AgentPassedEvent or AgentErrorEvent.
 type AgentFinished struct {
-	AgentID string
+	AgentID  string
+	Duration *time.Duration // of the turn
+	Usage    *usage.Usage   // of the whole turn; nil if unknown
 }
 
 // AgentPassedEvent is emitted when an agent responds with [PASS].
@@ -63,11 +71,12 @@ type UserCommandEvent struct {
 // of the room it is posted to; the session loop turns it into who speaks
 // next.
 type AddressDecided struct {
-	Seq     uint64
-	Address Address
+	Seq      uint64
+	Address  Address
+	Duration *time.Duration // how long the Addresser took; nil if unknown
 }
 
-// --- Emitted by the session loop to subscribers (never posted to a room) ---
+// --- Emitted by the session loop to subscribers (not posted to a room, except InfoEvent) ---
 
 // AgentStarted is emitted when the session loop dispatches an agent.
 type AgentStarted struct {
@@ -78,7 +87,8 @@ type AgentStarted struct {
 type AwaitingInput struct{}
 
 // InfoEvent is a status line from the session loop (room closed,
-// command result, unknown agent).
+// command result, unknown agent). An agent's turn may post one to its
+// room too.
 type InfoEvent struct {
 	Text string
 }

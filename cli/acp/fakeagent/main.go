@@ -12,6 +12,9 @@
 // A prompt containing "sleep=<ms>" delays the reply by that long, for
 // tests of long-running turns.
 //
+// A prompt containing "usage=<input>/<output>" makes it report that token
+// usage; otherwise it reports none.
+//
 // A prompt containing mcp=<server>.<tool>, optionally followed by JSON
 // arguments (mcp=tasks.add_task{"title":"x"}), calls that tool on the
 // session's MCP server of that name; the reply gets one
@@ -40,7 +43,10 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 )
 
-var sleepRe = regexp.MustCompile(`sleep=(\d+)`)
+var (
+	sleepRe = regexp.MustCompile(`sleep=(\d+)`)
+	usageRe = regexp.MustCompile(`usage=(\d+)/(\d+)`)
+)
 
 type fakeAgent struct {
 	conn     *acp.AgentSideConnection
@@ -138,7 +144,13 @@ func (a *fakeAgent) Prompt(ctx context.Context, params acp.PromptRequest) (acp.P
 	if err != nil {
 		return acp.PromptResponse{}, err
 	}
-	return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
+	resp := acp.PromptResponse{StopReason: acp.StopReasonEndTurn}
+	if m := usageRe.FindStringSubmatch(text); m != nil {
+		in, _ := strconv.Atoi(m[1])
+		out, _ := strconv.Atoi(m[2])
+		resp.Usage = &acp.Usage{InputTokens: in, OutputTokens: out, TotalTokens: in + out}
+	}
+	return resp, nil
 }
 
 // imageText shows an image block as text: <image MIME BYTES bytes>, or

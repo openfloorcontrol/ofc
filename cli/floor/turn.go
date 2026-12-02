@@ -2,9 +2,11 @@ package floor
 
 import (
 	"fmt"
+	"time"
 
 	acpclient "github.com/openfloorcontrol/ofc/acp"
 	"github.com/openfloorcontrol/ofc/furniture"
+	"github.com/openfloorcontrol/ofc/usage"
 )
 
 // agentTurn is the engine-side implementation of AgentTurn. It binds an
@@ -19,6 +21,10 @@ type agentTurn struct {
 	room    *Room
 	floor   *Floor
 	agentID string
+
+	started  time.Time
+	usage    []*usage.Usage // the parts reported so far
+	finished bool           // AgentFinished has been emitted
 }
 
 // NewAgentTurn constructs a turn for an agent dispatch. Used by the
@@ -33,7 +39,7 @@ type agentTurn struct {
 // floor: provides access to furniture, ACP subprocesses, debug.
 // agentID: the agent's ID.
 func NewAgentTurn(view SessionView, room *Room, floor *Floor, agentID string) AgentTurn {
-	return &agentTurn{view: view, room: room, floor: floor, agentID: agentID}
+	return &agentTurn{view: view, room: room, floor: floor, agentID: agentID, started: time.Now()}
 }
 
 func (t *agentTurn) AgentID() string { return t.agentID }
@@ -63,9 +69,34 @@ func (t *agentTurn) AttachmentData(id string) ([]byte, error) {
 	return t.view.Store().GetBlob(t.view.ID(), id)
 }
 
-func (t *agentTurn) Stream(ev Event)       { t.room.PostStream(ev) }
-func (t *agentTurn) Status(ev ChatEvent)   { t.room.PostEvent(ev) }
-func (t *agentTurn) Reply(msg ChatMessage) { t.room.Post(msg) }
+func (t *agentTurn) Stream(ev Event) { t.room.PostStream(ev) }
+
+func (t *agentTurn) Status(ev ChatEvent) {
+	switch ev.(type) {
+	case AgentPassedEvent, AgentErrorEvent:
+		t.finish()
+	}
+	t.room.PostEvent(ev)
+}
+
+func (t *agentTurn) Reply(msg ChatMessage) {
+	t.finish()
+	t.room.Post(msg)
+}
+
+func (t *agentTurn) ReportUsage(u *usage.Usage) { t.usage = append(t.usage, u) }
+
+// finish emits the turn's AgentFinished, once. It comes before the event
+// that ends the turn: that one drives the session loop on, and a one-shot
+// frontend stops reading when the loop awaits input.
+func (t *agentTurn) finish() {
+	if t.finished {
+		return
+	}
+	t.finished = true
+	d := time.Since(t.started)
+	t.room.PostEvent(AgentFinished{AgentID: t.agentID, Duration: &d, Usage: usage.Sum(t.usage)})
+}
 
 // Furniture returns the named furniture if the agent lists it.
 func (t *agentTurn) Furniture(name string) (furniture.Furniture, bool) {

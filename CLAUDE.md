@@ -30,12 +30,12 @@ cli/                          # Go module (github.com/openfloorcontrol/ofc)
     addressing.go             # Address (call/chime/nobody), Addresser interface, MentionAddresser (the @name? rules)
     agent.go                  # Agent interface (Run(ctx, AgentTurn) error)
     agent_iface.go            # AgentTurn, AgentRegistry, SessionView interfaces (DI seams)
-    turn.go                   # agentTurn impl — one constructed per dispatch
+    turn.go                   # agentTurn impl — one constructed per dispatch; emits AgentFinished (duration, usage) before the turn's last event
     agent_context.go          # AgentContext: per-agent reader over the store (Entries/Delta/MarkSent)
     chat.go                   # ChatMessage, ChatEvent variants
     attachment.go             # Image attachments: Attachment, blob IDs (sha256), Session.AttachImage
     events.go                 # Event variants (stream), TaggedEvent
-    events_json.go            # EventJSON: ChatEvent → JSON (used by api/ and frontend/json)
+    events_json.go            # EventJSON: TaggedEvent (with its time) → JSON (used by api/ and frontend/json); unknown = null
     store.go                  # SessionStore interface, StoredEvent, EventFilter, SessionMeta, MessagePostedEvent
     memorystore.go            # MemoryStore (default backend; stays here to avoid NewFloor import cycle)
     api_iface.go              # APIServer interface — concrete impl lives in api/
@@ -62,7 +62,8 @@ cli/                          # Go module (github.com/openfloorcontrol/ofc)
     session.go                # ACP agent subprocess lifecycle + handshake
     client.go                 # FloorClient: implements acpsdk.Client callbacks
     terminal.go               # TerminalManager for ACP terminal operations
-  llm/                        # OpenAI-compatible API client with streaming; the key is a secret.Source fetched per request
+  llm/                        # OpenAI-compatible API client with streaming; the key is a secret.Source fetched per request; retry.go: 429s are sent again after a wait
+  usage/                      # usage.Usage: token counts as reported; nil = unknown, not 0; Sum keeps unknowns
   secret/                     # secret.Source: a literal, or a command printing a key/token (api_key_command, --token-command)
   furniture/                  # Shared interactive objects
     furniture.go              # Furniture interface + Tool type

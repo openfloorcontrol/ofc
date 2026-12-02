@@ -107,7 +107,7 @@ func evalFloorControl(cmd *cobra.Command, casesPath string) error {
 		if err != nil {
 			return err
 		}
-		fc.Endpoint, fc.Model, fc.Key, fc.ModelSource = m.Endpoint, m.Model, m.Key, m.Source
+		fc.UseModel(m)
 	}
 	if fc.Model == "" {
 		return fmt.Errorf("%s has no floor_control.model; give one with --model", fcBlueprintFile)

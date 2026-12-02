@@ -59,10 +59,7 @@ func runFloor(t *testing.T, bp *blueprint.Blueprint, prompt string) *FloorResult
 
 	result := &FloorResult{bp: bp}
 	for tagged := range events {
-		if payload := floor.EventJSON(tagged.Event); payload != nil {
-			if tagged.RoomID != "" {
-				payload["room_id"] = tagged.RoomID
-			}
+		if payload := floor.EventJSON(tagged); payload != nil {
 			result.Events = append(result.Events, payload)
 		}
 

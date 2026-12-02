@@ -8,6 +8,7 @@ import (
 	"os/exec"
 
 	acpsdk "github.com/coder/acp-go-sdk"
+	"github.com/openfloorcontrol/ofc/usage"
 )
 
 // Subprocess manages the lifecycle of one ACP agent subprocess + connection.
@@ -134,16 +135,26 @@ func (s *Subprocess) StartSession(ctx context.Context, cwd string, mcpServers []
 
 // Prompt sends content blocks to the agent and blocks until it finishes.
 // Streaming happens via the Client's SessionUpdate callback.
-// Returns the stop reason.
-func (s *Subprocess) Prompt(ctx context.Context, blocks []acpsdk.ContentBlock) (acpsdk.StopReason, error) {
+// Returns the token usage the agent reports for the prompt, nil if none.
+func (s *Subprocess) Prompt(ctx context.Context, blocks []acpsdk.ContentBlock) (*usage.Usage, error) {
 	resp, err := s.Conn.Prompt(ctx, acpsdk.PromptRequest{
 		SessionId: s.SessionID,
 		Prompt:    blocks,
 	})
 	if err != nil {
-		return "", fmt.Errorf("prompt: %w", err)
+		return nil, fmt.Errorf("prompt: %w", err)
 	}
-	return resp.StopReason, nil
+	u := resp.Usage
+	if u == nil {
+		return nil, nil
+	}
+	return &usage.Usage{
+		InputTokens:     &u.InputTokens,
+		OutputTokens:    &u.OutputTokens,
+		TotalTokens:     &u.TotalTokens,
+		CachedTokens:    u.CachedReadTokens,
+		ReasoningTokens: u.ThoughtTokens,
+	}, nil
 }
 
 // Close kills the agent process and waits for cleanup.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // sessionSubscriber receives every event the session loop handles or emits.
@@ -93,12 +94,16 @@ func (s *Session) startLoop() {
 	}()
 }
 
-// emit delivers an event to every subscriber.
+// emit delivers an event of the loop's own to every subscriber.
 func (s *Session) emit(roomID string, ev ChatEvent) {
+	s.deliver(TaggedEvent{RoomID: roomID, Time: time.Now(), Event: ev})
+}
+
+// deliver delivers an event to every subscriber.
+func (s *Session) deliver(tagged TaggedEvent) {
 	s.loop.subMu.Lock()
 	subs := append([]*sessionSubscriber(nil), s.loop.subscribers...)
 	s.loop.subMu.Unlock()
-	tagged := TaggedEvent{RoomID: roomID, Event: ev}
 	for _, sub := range subs {
 		select {
 		case sub.ch <- tagged:
@@ -119,7 +124,7 @@ func (s *Session) handle(tagged TaggedEvent) {
 		view, ctrl = s.ForRoom(room), room.Controller
 	}
 
-	s.emit(tagged.RoomID, tagged.Event)
+	s.deliver(tagged)
 	if s.loop.stopped {
 		return
 	}
@@ -134,7 +139,10 @@ func (s *Session) handle(tagged TaggedEvent) {
 		req := ctrl.Request(view.MainRoom)
 		addresser, room := s.Floor.addresser(), view.MainRoom
 		go func() {
-			room.PostEvent(AddressDecided{Seq: req.Seq, Address: addresser.Address(context.Background(), req)})
+			start := time.Now()
+			addr := addresser.Address(context.Background(), req)
+			d := time.Since(start)
+			room.PostEvent(AddressDecided{Seq: req.Seq, Address: addr, Duration: &d})
 		}()
 
 	case AddressDecided:

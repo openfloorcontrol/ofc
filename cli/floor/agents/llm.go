@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/openfloorcontrol/ofc/blueprint"
 	"github.com/openfloorcontrol/ofc/floor"
@@ -34,6 +35,18 @@ func (a *LLMAgent) AgentID() string { return a.agent.ID }
 func (a *LLMAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 	client := llmsdk.NewClient(a.agent.Endpoint, a.agent.Key)
 	client.Thinking = thinkingConfig(a.agent)
+	client.MaxTokens = a.agent.OutputLimit
+	client.ReasoningEffort = a.agent.Effort
+	client.Temperature = a.agent.Temperature
+	if a.agent.ResponseFormat != nil {
+		format, err := json.Marshal(a.agent.ResponseFormat)
+		if err != nil {
+			err = fmt.Errorf("agent %s: response_format: %w", a.agent.ID, err)
+			turn.Status(floor.AgentErrorEvent{AgentID: a.agent.ID, Err: err})
+			return err
+		}
+		client.ResponseFormat = format
+	}
 	messages, err := a.buildContext(turn)
 	if err != nil {
 		turn.Status(floor.AgentErrorEvent{AgentID: a.agent.ID, Err: err})
@@ -43,12 +56,13 @@ func (a *LLMAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 
 	var fullResponse, fullReasoning strings.Builder
 	var interactions []floor.ToolInteraction
-	maxIterations := 10
+	limit := a.agent.ModelCallLimit()
+	limited := true // until an answer comes without tool calls
 
 	// Emit agent label before first token
 	turn.Stream(floor.AgentLabel{AgentID: a.agent.ID})
 
-	for i := 0; i < maxIterations; i++ {
+	for range limit {
 		// Check for cancellation
 		select {
 		case <-ctx.Done():
@@ -56,7 +70,7 @@ func (a *LLMAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 		default:
 		}
 
-		result, err := client.ChatStream(a.agent.Model, messages, a.agent.Temperature, tools,
+		result, err := client.ChatStream(a.agent.Model, messages, tools,
 			llmsdk.StreamHandler{
 				OnToken: func(token string) {
 					turn.Stream(floor.TokenStreamed{AgentID: a.agent.ID, Token: token})
@@ -64,7 +78,30 @@ func (a *LLMAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 				OnThought: func(token string) {
 					turn.Stream(floor.ThoughtStreamed{AgentID: a.agent.ID, Token: token})
 				},
+				OnRetry: func(r llmsdk.Retry) {
+					turn.Stream(floor.ModelRetry{AgentID: a.agent.ID, Model: a.agent.Model,
+						Attempt: r.Attempt, Wait: ptr(r.Wait), Error: r.Err.Error()})
+				},
 			})
+		turn.Stream(floor.ModelCall{
+			AgentID:    a.agent.ID,
+			Model:      a.agent.Model,
+			Duration:   ptr(result.Duration),
+			FirstToken: result.FirstToken,
+			Attempts:   result.Attempts,
+			RetryTime:  ptr(result.RetryTime),
+			Usage:      result.Usage,
+
+			FinishReason: result.FinishReason,
+		})
+		turn.ReportUsage(result.Usage)
+		if result.CutOff() {
+			limit := "the model's own limit"
+			if n := a.agent.OutputLimit; n > 0 {
+				limit = fmt.Sprintf("max_output_tokens: %d", n)
+			}
+			turn.Status(floor.InfoEvent{Text: fmt.Sprintf("%s's reply was cut off (%s)", a.agent.ID, limit)})
+		}
 		if err != nil {
 			turn.Status(floor.AgentErrorEvent{
 				AgentID: a.agent.ID,
@@ -79,6 +116,7 @@ func (a *LLMAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 
 		// No tool calls — done
 		if len(result.ToolCalls) == 0 {
+			limited = false
 			break
 		}
 
@@ -96,8 +134,6 @@ func (a *LLMAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 		})
 
 		for _, ex := range expanded {
-			turn.Stream(floor.ToolCallResult{AgentID: a.agent.ID, ID: ex.Call.ID, Title: ex.Title, Output: ex.Output})
-
 			interactions = append(interactions, floor.ToolInteraction{
 				Command:   ex.Title,
 				Output:    ex.Output,
@@ -112,6 +148,10 @@ func (a *LLMAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 				ToolCallID: ex.Call.ID,
 			})
 		}
+	}
+
+	if limited {
+		turn.Status(floor.InfoEvent{Text: fmt.Sprintf("%s stopped at its limit of model calls (max_model_calls: %d)", a.agent.ID, limit)})
 	}
 
 	content := fullResponse.String()
@@ -131,6 +171,8 @@ func (a *LLMAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 	})
 	return nil
 }
+
+func ptr[T any](v T) *T { return &v }
 
 // thinkingConfig maps the agent's blueprint settings onto the client's
 // reasoning separation. An unset mode means auto.
@@ -287,47 +329,30 @@ func (a *LLMAgent) dispatchToolCall(turn floor.AgentTurn, tc llmsdk.ToolCall) []
 		return a.dispatchFurnitureCall(turn, tc, parts[0], parts[1])
 	}
 
-	return []expandedCall{{Call: tc, Title: name, Output: fmt.Sprintf("[ERROR: unknown tool %q]", name)}}
+	return []expandedCall{a.runCall(turn, tc, name, func() (string, error) {
+		return "", fmt.Errorf("unknown tool %q", name)
+	})}
 }
 
 func (a *LLMAgent) dispatchFurnitureCall(turn floor.AgentTurn, tc llmsdk.ToolCall, furnitureName, toolName string) []expandedCall {
+	title := fmt.Sprintf("%s.%s", furnitureName, toolName)
+
 	f, ok := turn.Furniture(furnitureName)
 	if !ok {
-		return []expandedCall{{
-			Call:   tc,
-			Title:  furnitureName + "." + toolName,
-			Output: fmt.Sprintf("[ERROR: no furniture %q available to %s]", furnitureName, a.agent.ID),
-		}}
+		return []expandedCall{a.runCall(turn, tc, title, func() (string, error) {
+			return "", fmt.Errorf("no furniture %q available to %s", furnitureName, a.agent.ID)
+		})}
 	}
-
-	title := fmt.Sprintf("%s.%s", furnitureName, toolName)
 
 	argsList, err := parseJSONObjects(tc.Function.Arguments)
 	if err != nil {
-		return []expandedCall{{
-			Call:   tc,
-			Title:  title,
-			Output: fmt.Sprintf("[ERROR: invalid arguments: %v]", err),
-		}}
+		return []expandedCall{a.runCall(turn, tc, title, func() (string, error) {
+			return "", fmt.Errorf("invalid arguments: %v", err)
+		})}
 	}
 
 	var expanded []expandedCall
 	for i, args := range argsList {
-		callID := tc.ID
-		if i > 0 {
-			callID = fmt.Sprintf("%s_%d", tc.ID, i)
-		}
-		turn.Stream(floor.ToolCallStarted{AgentID: a.agent.ID, ID: callID, Title: title})
-
-		callResult, err := f.Call(toolName, args)
-		var output string
-		if err == nil {
-			output, err = furniture.ResultText(callResult)
-		}
-		if err != nil {
-			output = fmt.Sprintf("[ERROR: %v]", err)
-		}
-
 		argsJSON, _ := json.Marshal(args)
 		call := llmsdk.ToolCall{
 			ID:   tc.ID,
@@ -339,13 +364,43 @@ func (a *LLMAgent) dispatchFurnitureCall(turn floor.AgentTurn, tc llmsdk.ToolCal
 			call.ID = fmt.Sprintf("%s_%d", tc.ID, i)
 		}
 
-		expanded = append(expanded, expandedCall{
-			Call:   call,
-			Title:  title,
-			Output: output,
-		})
+		expanded = append(expanded, a.runCall(turn, call, title, func() (string, error) {
+			result, err := f.Call(toolName, args)
+			if err != nil {
+				return "", err
+			}
+			return furniture.ResultText(result)
+		}))
 	}
 	return expanded
+}
+
+// runCall runs one tool call, streaming its start and its result. An
+// error becomes the call's output.
+func (a *LLMAgent) runCall(turn floor.AgentTurn, call llmsdk.ToolCall, title string, run func() (string, error)) expandedCall {
+	args := jsonArguments(call.Function.Arguments)
+	turn.Stream(floor.ToolCallStarted{AgentID: a.agent.ID, ID: call.ID, Title: title, Arguments: args})
+
+	start := time.Now()
+	output, err := run()
+	duration := ptr(time.Since(start))
+	if err != nil {
+		output = fmt.Sprintf("[ERROR: %v]", err)
+	}
+
+	turn.Stream(floor.ToolCallResult{AgentID: a.agent.ID, ID: call.ID, Title: title,
+		Arguments: args, Output: output, Duration: duration})
+	return expandedCall{Call: call, Title: title, Output: output}
+}
+
+// jsonArguments is a model's tool call arguments as a JSON value: as they
+// are if they are valid JSON, else as a string holding the raw text.
+func jsonArguments(s string) json.RawMessage {
+	if json.Valid([]byte(s)) {
+		return json.RawMessage(s)
+	}
+	quoted, _ := json.Marshal(s)
+	return quoted
 }
 
 // --- Shared tool helpers ---

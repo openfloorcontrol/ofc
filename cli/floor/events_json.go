@@ -4,12 +4,40 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"time"
+
+	"github.com/openfloorcontrol/ofc/usage"
 )
 
-// EventJSON converts a ChatEvent to a JSON-serializable map.
-// Returns nil for events that should not be serialized (e.g.
-// UserCommandEvent). Used by the SSE endpoint and the JSON frontend.
-func EventJSON(ev ChatEvent) map[string]interface{} {
+// EventJSON converts an event to a JSON-serializable map: its type, time,
+// room_id (for sub-rooms) and own fields. Returns nil for events that
+// should not be serialized (e.g. UserCommandEvent). Used by the SSE
+// endpoint and the JSON frontend.
+func EventJSON(tagged TaggedEvent) map[string]interface{} {
+	payload := chatEventJSON(tagged.Event)
+	if payload == nil {
+		return nil
+	}
+	payload["time"] = EventTime(tagged.Time)
+	if tagged.RoomID != "" {
+		payload["room_id"] = tagged.RoomID
+	}
+	return payload
+}
+
+// EventTime is the time of an event as EventJSON writes it: UTC in RFC
+// 3339 with microseconds, which sorts as text; nil if t is zero.
+func EventTime(t time.Time) *string {
+	if t.IsZero() {
+		return nil
+	}
+	s := t.UTC().Format("2006-01-02T15:04:05.000000Z")
+	return &s
+}
+
+// chatEventJSON is the type and own fields of an event.
+func chatEventJSON(ev ChatEvent) map[string]interface{} {
 	switch e := ev.(type) {
 	case MessagePosted:
 		return map[string]interface{}{
@@ -33,10 +61,11 @@ func EventJSON(ev ChatEvent) map[string]interface{} {
 			}
 		case ToolCallStarted:
 			return map[string]interface{}{
-				"type":     "tool_call_started",
-				"agent_id": se.AgentID,
-				"id":       se.ID,
-				"title":    se.Title,
+				"type":      "tool_call_started",
+				"agent_id":  se.AgentID,
+				"id":        se.ID,
+				"title":     se.Title,
+				"arguments": se.Arguments,
 			}
 		case ToolCallOutput:
 			return map[string]interface{}{
@@ -47,11 +76,13 @@ func EventJSON(ev ChatEvent) map[string]interface{} {
 			}
 		case ToolCallResult:
 			return map[string]interface{}{
-				"type":     "tool_call_result",
-				"agent_id": se.AgentID,
-				"id":       se.ID,
-				"title":    se.Title,
-				"output":   se.Output,
+				"type":        "tool_call_result",
+				"agent_id":    se.AgentID,
+				"id":          se.ID,
+				"title":       se.Title,
+				"arguments":   se.Arguments,
+				"output":      se.Output,
+				"duration_ms": durationMS(se.Duration),
 			}
 		case AgentLabel:
 			return map[string]interface{}{
@@ -64,6 +95,31 @@ func EventJSON(ev ChatEvent) map[string]interface{} {
 				"agent_id": se.AgentID,
 				"token":    se.Token,
 			}
+		case ModelCall:
+			var finishReason *string // null if unknown
+			if se.FinishReason != "" {
+				finishReason = &se.FinishReason
+			}
+			return map[string]interface{}{
+				"type":           "model_call",
+				"finish_reason":  finishReason,
+				"agent_id":       se.AgentID,
+				"model":          se.Model,
+				"duration_ms":    durationMS(se.Duration),
+				"first_token_ms": durationMS(se.FirstToken),
+				"attempts":       se.Attempts,
+				"retry_ms":       durationMS(se.RetryTime),
+				"usage":          se.Usage,
+			}
+		case ModelRetry:
+			return map[string]interface{}{
+				"type":     "model_retry",
+				"agent_id": se.AgentID,
+				"model":    se.Model,
+				"attempt":  se.Attempt,
+				"wait_ms":  durationMS(se.Wait),
+				"error":    se.Error,
+			}
 		case FurnitureUpdated:
 			return map[string]interface{}{
 				"type": "furniture_updated",
@@ -74,8 +130,10 @@ func EventJSON(ev ChatEvent) map[string]interface{} {
 		}
 	case AgentFinished:
 		return map[string]interface{}{
-			"type":     "agent_finished",
-			"agent_id": e.AgentID,
+			"type":        "agent_finished",
+			"agent_id":    e.AgentID,
+			"duration_ms": durationMS(e.Duration),
+			"usage":       e.Usage,
 		}
 	case AgentPassedEvent:
 		return map[string]interface{}{
@@ -105,12 +163,20 @@ func EventJSON(ev ChatEvent) map[string]interface{} {
 	case SessionStopped:
 		return map[string]interface{}{"type": "session_stopped"}
 	case AddressDecided:
-		return map[string]interface{}{
-			"type":     "address_decided",
-			"kind":     string(e.Address.Kind),
-			"agent_id": e.Address.AgentID,
-			"reason":   e.Address.Reason,
+		payload := map[string]interface{}{
+			"type":        "address_decided",
+			"kind":        string(e.Address.Kind),
+			"agent_id":    e.Address.AgentID,
+			"reason":      e.Address.Reason,
+			"duration_ms": durationMS(e.Duration),
 		}
+		if e.Address.Model != "" {
+			payload["model"] = e.Address.Model
+			payload["attempts"] = e.Address.Attempts
+			payload["retry_ms"] = durationMS(&e.Address.RetryTime)
+			payload["usage"] = e.Address.Usage
+		}
+		return payload
 	default:
 		return nil
 	}
@@ -138,16 +204,48 @@ type eventJSON struct {
 	Text    string `json:"text"`
 	Kind    string `json:"kind"`
 	Reason  string `json:"reason"`
+
+	Time         time.Time       `json:"time"`
+	Arguments    json.RawMessage `json:"arguments"`
+	Model        string          `json:"model"`
+	DurationMS   *float64        `json:"duration_ms"`
+	FirstTokenMS *float64        `json:"first_token_ms"`
+	Attempt      int             `json:"attempt"`
+	Attempts     int             `json:"attempts"`
+	WaitMS       *float64        `json:"wait_ms"`
+	RetryMS      *float64        `json:"retry_ms"`
+	FinishReason string          `json:"finish_reason"`
+	Usage        *usage.Usage    `json:"usage"`
+}
+
+// durationMS is d in milliseconds, to the microsecond; nil stays nil.
+func durationMS(d *time.Duration) *float64 {
+	if d == nil {
+		return nil
+	}
+	ms := float64(d.Microseconds()) / 1000
+	return &ms
+}
+
+// parseMS is the inverse of durationMS.
+func parseMS(ms *float64) *time.Duration {
+	if ms == nil {
+		return nil
+	}
+	d := time.Duration(math.Round(*ms*1000)) * time.Microsecond
+	return &d
 }
 
 // ParseEventJSON is the inverse of EventJSON: it decodes one serialized
-// event, including the room_id the SSE stream adds for sub-rooms.
-// AgentErrorEvent comes back with only its message (Partial is not
+// event. AgentErrorEvent comes back with only its message (Partial is not
 // serialized).
 func ParseEventJSON(data []byte) (TaggedEvent, error) {
 	var j eventJSON
 	if err := json.Unmarshal(data, &j); err != nil {
 		return TaggedEvent{}, err
+	}
+	if string(j.Arguments) == "null" {
+		j.Arguments = nil
 	}
 	var ev ChatEvent
 	switch j.Type {
@@ -167,17 +265,26 @@ func ParseEventJSON(data []byte) (TaggedEvent, error) {
 	case "thought":
 		ev = StreamEvent{Event: ThoughtStreamed{AgentID: j.AgentID, Token: j.Token}}
 	case "tool_call_started":
-		ev = StreamEvent{Event: ToolCallStarted{AgentID: j.AgentID, ID: j.ID, Title: j.Title}}
+		ev = StreamEvent{Event: ToolCallStarted{AgentID: j.AgentID, ID: j.ID, Title: j.Title, Arguments: j.Arguments}}
 	case "tool_call_output":
 		ev = StreamEvent{Event: ToolCallOutput{AgentID: j.AgentID, ID: j.ID, Output: j.Output}}
 	case "tool_call_result":
-		ev = StreamEvent{Event: ToolCallResult{AgentID: j.AgentID, ID: j.ID, Title: j.Title, Output: j.Output}}
+		ev = StreamEvent{Event: ToolCallResult{AgentID: j.AgentID, ID: j.ID, Title: j.Title,
+			Arguments: j.Arguments, Output: j.Output, Duration: parseMS(j.DurationMS)}}
 	case "agent_label":
 		ev = StreamEvent{Event: AgentLabel{AgentID: j.AgentID}}
+	case "model_call":
+		ev = StreamEvent{Event: ModelCall{AgentID: j.AgentID, Model: j.Model,
+			Duration: parseMS(j.DurationMS), FirstToken: parseMS(j.FirstTokenMS),
+			Attempts: j.Attempts, RetryTime: parseMS(j.RetryMS),
+			FinishReason: j.FinishReason, Usage: j.Usage}}
+	case "model_retry":
+		ev = StreamEvent{Event: ModelRetry{AgentID: j.AgentID, Model: j.Model,
+			Attempt: j.Attempt, Wait: parseMS(j.WaitMS), Error: j.Error}}
 	case "furniture_updated":
 		ev = StreamEvent{Event: FurnitureUpdated{Name: j.Name}}
 	case "agent_finished":
-		ev = AgentFinished{AgentID: j.AgentID}
+		ev = AgentFinished{AgentID: j.AgentID, Duration: parseMS(j.DurationMS), Usage: j.Usage}
 	case "agent_passed":
 		ev = AgentPassedEvent{AgentID: j.AgentID}
 	case "agent_error":
@@ -193,9 +300,14 @@ func ParseEventJSON(data []byte) (TaggedEvent, error) {
 	case "session_stopped":
 		ev = SessionStopped{}
 	case "address_decided":
-		ev = AddressDecided{Address: Address{Kind: AddressKind(j.Kind), AgentID: j.AgentID, Reason: j.Reason}}
+		addr := Address{Kind: AddressKind(j.Kind), AgentID: j.AgentID, Reason: j.Reason,
+			Model: j.Model, Attempts: j.Attempts, Usage: j.Usage}
+		if d := parseMS(j.RetryMS); d != nil {
+			addr.RetryTime = *d
+		}
+		ev = AddressDecided{Duration: parseMS(j.DurationMS), Address: addr}
 	default:
 		return TaggedEvent{}, fmt.Errorf("unknown event type %q", j.Type)
 	}
-	return TaggedEvent{RoomID: j.RoomID, Event: ev}, nil
+	return TaggedEvent{RoomID: j.RoomID, Time: j.Time, Event: ev}, nil
 }

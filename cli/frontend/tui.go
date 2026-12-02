@@ -83,6 +83,11 @@ type tuiSystemMsg struct {
 	Text string
 }
 
+// tuiStatsMsg is the stats line of a finished turn.
+type tuiStatsMsg struct {
+	Text string
+}
+
 // --- Constructor ---
 
 // NewTUI creates a TUI frontend and its Bubble Tea model.
@@ -151,10 +156,32 @@ func (t *TUIFrontend) RunLoop(fl *floor.Floor, initialPrompt string) error {
 			sess.MainRoom.PostUserInput(floor.UserInput{Text: initialPrompt})
 		}
 
+		// The stats of finished turns, by room and agent, until the turn's
+		// message, pass or error is shown.
+		stats := map[string]string{}
+		showStats := func(roomID, agentID string) {
+			key := roomID + " " + agentID
+			line, ok := stats[key]
+			if !ok {
+				return
+			}
+			delete(stats, key)
+			if t.program != nil {
+				t.program.Send(tuiStatsMsg{Text: line})
+			}
+			t.out.Log("  %s\n", line)
+		}
+
 		for tagged := range events {
 			switch e := tagged.Event.(type) {
+			case floor.AgentFinished:
+				stats[tagged.RoomID+" "+e.AgentID] = turnStats(e)
+
 			case floor.MessagePosted:
 				t.logChatEvent(e)
+				if from := e.Message.From; from != "@user" && from != "@system" {
+					showStats(tagged.RoomID, from)
+				}
 
 			case floor.StreamEvent:
 				if t.program != nil {
@@ -162,22 +189,19 @@ func (t *TUIFrontend) RunLoop(fl *floor.Floor, initialPrompt string) error {
 				}
 				t.logStreamEvent(e.Event)
 
-			case floor.AgentFinished:
-				if t.program != nil {
-					t.program.Send(tuiDisplayMsg{Event: floor.AgentDone{AgentID: e.AgentID}})
-				}
-
 			case floor.AgentPassedEvent:
 				if t.program != nil {
 					t.program.Send(tuiPassedMsg{AgentID: e.AgentID})
 				}
 				t.out.Log("[%s]: [PASS]\n", e.AgentID)
+				showStats(tagged.RoomID, e.AgentID)
 
 			case floor.AgentErrorEvent:
 				if t.program != nil {
 					t.program.Send(tuiErrorMsg{AgentID: e.AgentID, Err: e.Err})
 				}
 				t.out.Log("[ERROR from %s: %v]\n", e.AgentID, e.Err)
+				showStats(tagged.RoomID, e.AgentID)
 
 			case floor.AgentStarted:
 				if t.program != nil {
@@ -221,6 +245,8 @@ func (t *TUIFrontend) logStreamEvent(ev floor.Event) {
 		t.out.Log("\n[%s]: ", e.AgentID)
 	case floor.TokenStreamed:
 		t.out.Log("%s", e.Token)
+	case floor.ModelRetry:
+		t.out.Log("%s\n", retryText(e))
 	case floor.ToolCallStarted:
 		t.out.Log("\n  > %s\n", e.Title)
 	case floor.ToolCallResult:
@@ -337,6 +363,13 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.appendContent(fmt.Sprintf("%s%s%s\n", Dim, msg.Text, Reset))
 		return m, nil
 
+	case tuiStatsMsg:
+		if !strings.HasSuffix(m.content.String(), "\n") {
+			m.appendContent("\n")
+		}
+		m.appendContent(fmt.Sprintf("%s  %s%s\n", Dim, msg.Text, Reset))
+		return m, nil
+
 	case tuiThinkingMsg:
 		color := m.agentColor(msg.AgentID)
 		m.appendContent(fmt.Sprintf("\n%s%s[%s]:%s %sthinking...%s",
@@ -382,6 +415,12 @@ func (m *tuiModel) handleDisplayEvent(ev floor.Event) (tea.Model, tea.Cmd) {
 			m.thinking = true
 			m.appendContent(fmt.Sprintf("%sthinking...%s", Dim, Reset))
 		}
+	case floor.ModelRetry:
+		if m.thinking {
+			m.thinking = false
+			m.replaceThinking(e.AgentID)
+		}
+		m.appendContent(fmt.Sprintf("%s%s%s\n", Dim, retryText(e), Reset))
 	case floor.AgentLabel:
 		m.thinking = false
 		m.replaceThinking(e.AgentID)
@@ -405,8 +444,6 @@ func (m *tuiModel) handleDisplayEvent(ev floor.Event) (tea.Model, tea.Cmd) {
 			}
 			m.appendContent(fmt.Sprintf("%s  %s%s\n", Dim, display, Reset))
 		}
-	case floor.AgentDone:
-		m.appendContent("\n")
 	}
 	return m, nil
 }

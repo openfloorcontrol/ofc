@@ -32,7 +32,7 @@ var (
 	// line 4: field promt not found in type blueprint.Agent
 	unknownFieldRe = regexp.MustCompile("^(line \\d+): field (\\S+) not found in type (\\S+)$")
 	// line 4: cannot unmarshal !!str `tasks` into []string
-	wrongKindRe = regexp.MustCompile("^(line \\d+): cannot unmarshal !!(\\w+) `(.*)` into (\\S+)$")
+	wrongKindRe = regexp.MustCompile("^(line \\d+): cannot unmarshal !!(\\w+) `(.*)` into (.+)$")
 )
 
 func readableLine(msg string, sections map[string]section) string {

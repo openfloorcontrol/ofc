@@ -27,11 +27,12 @@ type ToolInteraction struct {
 	Command string // what frontends show, e.g. "tasks.add_task"
 	Output  string
 
-	// The call as an LLM agent made it — its ID, tool name and JSON
-	// arguments — so the agent's later turns replay it exactly. Empty for
-	// calls made by ACP agents.
-	CallID    string `json:",omitempty"`
-	Tool      string `json:",omitempty"`
+	// The call as an LLM agent made it — its ID and tool name — so the
+	// agent's later turns replay it exactly. Empty for calls made by ACP
+	// agents, which are not replayed.
+	CallID string `json:",omitempty"`
+	Tool   string `json:",omitempty"`
+	// Arguments are the call's JSON arguments; empty if not known.
 	Arguments string `json:",omitempty"`
 }
 

@@ -6,10 +6,12 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/openfloorcontrol/ofc/blueprint"
 	"github.com/openfloorcontrol/ofc/floor"
 	llmsdk "github.com/openfloorcontrol/ofc/llm"
+	"github.com/openfloorcontrol/ofc/usage"
 )
 
 // DefaultPrompt is the general part of the instructions; the
@@ -41,8 +43,12 @@ func New(fc blueprint.FloorControl) *Addresser {
 	if history <= 0 {
 		history = blueprint.DefaultFloorControlHistory
 	}
+	client := llmsdk.NewClient(fc.Endpoint, fc.Key)
+	client.MaxTokens = fc.OutputLimit
+	client.ReasoningEffort = fc.Effort
+	client.Temperature = &fc.DecisionTemperature
 	return &Addresser{
-		client:  llmsdk.NewClient(fc.Endpoint, fc.Key),
+		client:  client,
 		model:   fc.Model,
 		history: history,
 		retries: fc.Retries,
@@ -74,6 +80,22 @@ func (a *Addresser) Decide(req floor.AddressRequest) Result {
 	if len(req.History) == 0 {
 		return Result{Address: floor.Address{Kind: floor.AddressNobody}, Valid: true}
 	}
+	var tokens []*usage.Usage // one per answer
+	var attempts int
+	var retryTime time.Duration
+	res := a.ask(req, func(r *llmsdk.ChatResult) {
+		tokens = append(tokens, r.Usage)
+		attempts += r.Attempts
+		retryTime += r.RetryTime
+	})
+	res.Address.Model, res.Address.Usage = a.model, usage.Sum(tokens)
+	res.Address.Attempts, res.Address.RetryTime = attempts, retryTime
+	return res
+}
+
+// ask asks the model until it gives a valid answer or the retries are
+// used up, reporting every call.
+func (a *Addresser) ask(req floor.AddressRequest, report func(*llmsdk.ChatResult)) Result {
 	opts := options(req)
 	messages := []llmsdk.Message{
 		{Role: "system", Content: a.systemPrompt(req, opts)},
@@ -88,7 +110,8 @@ func (a *Addresser) Decide(req floor.AddressRequest) Result {
 				llmsdk.Message{Role: "user", Content: "Reply with exactly one of these on the first line: " +
 					strings.Join(opts, ", ") + ". Then give a short reason on the second line."})
 		}
-		out, err := a.client.ChatStream(a.model, messages, 0, nil, llmsdk.StreamHandler{})
+		out, err := a.client.ChatStream(a.model, messages, nil, llmsdk.StreamHandler{})
+		report(out)
 		if err != nil {
 			res.Err = err
 			res.Address = floor.Address{Kind: floor.AddressNobody, Reason: fmt.Sprintf("floor control model failed: %v", err)}

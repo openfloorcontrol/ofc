@@ -834,7 +834,8 @@ func handleSSEEvents(c echo.Context, sess *floor.Session) error {
 			if roomID == floor.MainRoomID {
 				roomID = ""
 			}
-			writeSSE(c, roomID, floor.MessagePosted{Message: mp.Message, Seq: ev.Seq})
+			writeSSE(c, floor.TaggedEvent{RoomID: roomID, Time: ev.Time,
+				Event: floor.MessagePosted{Message: mp.Message, Seq: ev.Seq}})
 			cursor = ev.Seq
 		}
 	}
@@ -851,23 +852,20 @@ func handleSSEEvents(c echo.Context, sess *floor.Session) error {
 			if mp, isMsg := tagged.Event.(floor.MessagePosted); isMsg && mp.Seq <= cursor {
 				continue
 			}
-			writeSSE(c, tagged.RoomID, tagged.Event)
+			writeSSE(c, tagged)
 		}
 	}
 }
 
 // writeSSE writes one event to the stream. Stored messages get their seq
 // as the SSE id.
-func writeSSE(c echo.Context, roomID string, ev floor.ChatEvent) {
-	payload := floor.EventJSON(ev)
+func writeSSE(c echo.Context, tagged floor.TaggedEvent) {
+	payload := floor.EventJSON(tagged)
 	if payload == nil {
 		return
 	}
-	if roomID != "" {
-		payload["room_id"] = roomID
-	}
 	data, _ := json.Marshal(payload)
-	if mp, ok := ev.(floor.MessagePosted); ok && mp.Seq > 0 {
+	if mp, ok := tagged.Event.(floor.MessagePosted); ok && mp.Seq > 0 {
 		fmt.Fprintf(c.Response(), "id: %d\n", mp.Seq)
 	}
 	fmt.Fprintf(c.Response(), "data: %s\n\n", data)

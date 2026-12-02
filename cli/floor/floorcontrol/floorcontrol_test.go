@@ -4,6 +4,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/openfloorcontrol/ofc/blueprint"
 	"github.com/openfloorcontrol/ofc/floor"
@@ -56,6 +57,56 @@ func TestDecideAsksAgainOnAnInvalidAnswer(t *testing.T) {
 	followUp := mock.Requests()[1].Messages
 	if last := followUp[len(followUp)-1].Content; !strings.Contains(last, "exactly one of") || !strings.Contains(last, "chime @maya") {
 		t.Errorf("follow-up = %q", last)
+	}
+}
+
+// The usage of a decision is the sum over its attempts, and unknown if
+// one attempt's is.
+func TestDecideUsage(t *testing.T) {
+	usage := `{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105}`
+	for _, reported := range []bool{true, false} {
+		second := llmtest.Response{Content: "nobody"}
+		if reported {
+			second.Usage = usage
+		}
+		a, _ := addresser(t, blueprint.FloorControl{Retries: 1},
+			llmtest.Response{Content: "Hm.", Usage: usage}, second)
+		addr := a.Decide(shop("@user: hi")).Address
+		if addr.Model != "router" {
+			t.Errorf("model = %q", addr.Model)
+		}
+		switch {
+		case !reported && addr.Usage != nil:
+			t.Errorf("usage = %+v, want unknown", addr.Usage)
+		case reported && (addr.Usage == nil || *addr.Usage.InputTokens != 200 || *addr.Usage.TotalTokens != 210):
+			t.Errorf("usage = %+v, want the sum", addr.Usage)
+		}
+	}
+}
+
+func TestDecideLimits(t *testing.T) {
+	a, mock := addresser(t, blueprint.FloorControl{OutputLimit: 40, Effort: "none", DecisionTemperature: 0.4},
+		llmtest.Response{Content: "nobody"})
+	a.Decide(shop("@user: hi"))
+	if got := mock.Requests()[0].Temperature; got == nil || *got != 0.4 {
+		t.Errorf("temperature = %v, want 0.4", got)
+	}
+	if got := mock.Requests()[0].ReasoningEffort; got == nil || *got != "none" {
+		t.Errorf("reasoning_effort = %v, want none", got)
+	}
+	if got := mock.Requests()[0].MaxTokens; got == nil || *got != 40 {
+		t.Errorf("max_tokens = %v, want 40", got)
+	}
+}
+
+// A rate-limited decision is made all the same.
+func TestDecideRateLimited(t *testing.T) {
+	a, _ := addresser(t, blueprint.FloorControl{},
+		llmtest.Response{Status: 429, Content: `{"extra_fields":{"retry_after_ms":20}}`},
+		llmtest.Response{Content: "call @maya"})
+	addr := a.Decide(shop("@user: Maya?")).Address
+	if addr.AgentID != "@maya" || addr.Attempts != 2 || addr.RetryTime < 20*time.Millisecond {
+		t.Errorf("address = %+v", addr)
 	}
 }
 

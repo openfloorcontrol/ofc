@@ -12,7 +12,7 @@ The `--json` flag outputs all floor events as JSONL (one JSON object per line) t
 ofc run -f blueprint.yaml "add a task for testing" --json > run.jsonl
 ```
 
-Each line is a self-contained event:
+Each line is a self-contained event (shown without its `time`):
 
 ```jsonl
 {"type":"floor_started","name":"my-floor","agents":["@planner","@coder"],"furniture":["tasks"]}
@@ -20,9 +20,9 @@ Each line is a self-contained event:
 {"type":"agent_label","agent_id":"@planner"}
 {"type":"thought","agent_id":"@planner","token":"The user wants a task "}
 {"type":"token","agent_id":"@planner","token":"Let me "}
-{"type":"tool_call_started","agent_id":"@planner","id":"tc1","title":"tasks.add_task"}
-{"type":"tool_call_result","agent_id":"@planner","id":"tc1","title":"tasks.add_task","output":"{...}"}
-{"type":"agent_finished","agent_id":"@planner"}
+{"type":"tool_call_started","agent_id":"@planner","id":"tc1","title":"tasks.add_task","arguments":{"title":"testing"}}
+{"type":"tool_call_result","agent_id":"@planner","id":"tc1","title":"tasks.add_task","arguments":{"title":"testing"},"output":"{...}","duration_ms":0.412}
+{"type":"agent_finished","agent_id":"@planner","duration_ms":1840.2,"usage":{"input_tokens":820,"output_tokens":45,"total_tokens":865,"cached_tokens":null,"reasoning_tokens":null}}
 {"type":"message_posted","message":{"from":"@planner","content":"I've added the task."}}
 {"type":"floor_stopped"}
 ```
@@ -31,11 +31,62 @@ Each line is a self-contained event:
 They are separate from `token` because reasoning is displayed but never fed back
 as context — see [thinking](BLUEPRINT.md#thinking) for the modes.
 
+Tool calls have `arguments`, a JSON value: normally an object, a string holding
+the raw text if a model's arguments aren't valid JSON, or `null` if they are not
+known. An ACP agent may send the arguments after the call started, so read them
+from `tool_call_result`. The output of a failed call starts with `[ERROR: `.
+`duration_ms` is `null` if the agent reported the call only once it had ended.
+
+### Timings and token usage
+
+Every event has a `time`, when it happened: UTC in RFC 3339 with microseconds,
+so times sort as text. Durations are in milliseconds.
+
+| Event | Has | Covers |
+|---|---|---|
+| `model_call` | `model`, `duration_ms`, `first_token_ms`, `attempts`, `retry_ms`, `finish_reason`, `usage` | one request of an LLM agent to its model; `first_token_ms` is the time to the first reasoning, content or tool call |
+| `tool_call_result` | `duration_ms` | one tool call |
+| `agent_finished` | `duration_ms`, `usage` | an agent's whole turn, also if it passes or fails |
+| `address_decided` | `duration_ms`, and `model`, `attempts`, `retry_ms`, `usage` if a model decided | one floor control decision with its retries |
+
+A rate-limited request (HTTP 429) is sent again, up to 5 times in all. The wait
+is the server's `extra_fields.retry_after_ms` (bifrost) or `Retry-After` header,
+else 2, 4, 8, 16 seconds, plus up to 20% at random. A server asking for more than
+60 seconds gets no retry. A `model_retry` event precedes each wait of an agent.
+In `model_call`, `attempts` is how often the request was sent, `retry_ms` the time
+before the last attempt, and the other fields are of the last attempt: rejected
+ones don't make `usage` unknown. `duration_ms` of `agent_finished` and
+`address_decided` includes the waits.
+
+`usage` has `input_tokens`, `output_tokens`, `total_tokens`, `cached_tokens` and
+`reasoning_tokens`. **`null` means unknown; 0 means the provider reported 0.**
+`usage` itself is `null` if nothing was reported. Sums are unknown where one of
+their parts is: a turn with one model call without `cached_tokens` has
+`"cached_tokens": null`.
+
+Counts are passed on as reported. Providers and agents differ in whether input
+tokens include cached ones, and an ACP agent may report only part of its turn.
+Requests to models always ask for usage (`stream_options.include_usage`).
+
+`jq`'s `add` counts `null` as 0, so check for it when summing:
+
+```bash
+# All tokens of the run, null if any are unknown. A turn's usage includes its model calls.
+jq -s '[.[] | select(.type == "agent_finished" or .model != null and .type == "address_decided")
+  | .usage.total_tokens] | if any(. == null) then null else add end' run.jsonl
+
+# Where did the time go?
+jq -c 'select(.duration_ms != null) | [.type, .agent_id, .title, .duration_ms]' run.jsonl
+```
+
 ### Quick checks with jq
 
 ```bash
 # Was a specific tool called?
 jq -e 'select(.type == "tool_call_started" and (.title | contains("tasks")))' run.jsonl
+
+# Which calls were made, with which arguments?
+jq -c 'select(.type == "tool_call_result") | [.title, .arguments]' run.jsonl
 
 # Did a specific agent speak?
 jq -e 'select(.type == "message_posted" and .message.from == "@planner")' run.jsonl

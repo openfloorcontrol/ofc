@@ -96,7 +96,8 @@ func TestUpdateAgentMutatesInPlace(t *testing.T) {
 
 	if err := f.UpdateAgent("@a", func(a *blueprint.Agent) {
 		a.Prompt = "new prompt"
-		a.Temperature = 0.9
+		t := 0.9
+		a.Temperature = &t
 	}); err != nil {
 		t.Fatalf("UpdateAgent failed: %v", err)
 	}
@@ -114,7 +115,7 @@ func TestUpdateAgentMutatesInPlace(t *testing.T) {
 	if found.Prompt != "new prompt" {
 		t.Errorf("expected prompt 'new prompt', got %q", found.Prompt)
 	}
-	if found.Temperature != 0.9 {
+	if found.Temperature == nil || *found.Temperature != 0.9 {
 		t.Errorf("expected temperature 0.9, got %v", found.Temperature)
 	}
 }

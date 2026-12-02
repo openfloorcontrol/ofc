@@ -54,7 +54,6 @@ func newHarness(t *testing.T, tweak func(*blueprint.Agent), script ...llmtest.Re
 		Endpoint:    srv.URL + "/v1",
 		Model:       "test-model",
 		Prompt:      "You are @a.",
-		Temperature: 0.7,
 		Activation:  "always",
 		ToolContext: "full",
 		Furniture:   []string{"tasks"},

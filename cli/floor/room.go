@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Room is a conversation space within a Session. Every session has at
@@ -32,7 +33,7 @@ type Room struct {
 	// eventCh before Close; sends after Close are dropped.
 	sendMu      sync.RWMutex
 	sendClosed  bool
-	eventCh     chan ChatEvent
+	eventCh     chan TimedEvent
 	subMu       sync.Mutex
 	subscribers []chan ChatEvent
 
@@ -53,7 +54,7 @@ type Room struct {
 func NewRoom(id string) *Room {
 	return &Room{
 		ID:      id,
-		eventCh: make(chan ChatEvent, 64),
+		eventCh: make(chan TimedEvent, 64),
 	}
 }
 
@@ -86,51 +87,55 @@ func (r *Room) setSession(s SessionView) { r.session = s }
 // agents are currently in this room) and fires runtime events for
 // frontends.
 func (r *Room) Post(msg ChatMessage) {
-	seq := r.appendToStore(msg)
+	seq, at := r.appendToStore(msg)
 
-	r.send(MessagePosted{Message: msg, Seq: seq})
+	r.send(at, MessagePosted{Message: msg, Seq: seq})
 }
 
-// send emits ev to the session loop and the subscribers, unless the room
-// is closed.
-func (r *Room) send(ev ChatEvent) {
+// send emits ev, which happened at the given time, to the session loop
+// and the subscribers, unless the room is closed.
+func (r *Room) send(at time.Time, ev ChatEvent) {
 	r.sendMu.RLock()
 	defer r.sendMu.RUnlock()
 	if r.sendClosed {
 		return
 	}
-	r.eventCh <- ev
+	r.eventCh <- TimedEvent{Time: at, Event: ev}
 	r.fanOut(ev)
 }
 
 // appendToStore writes the message to the session store with VisibleTo
-// computed from current room membership and returns its Seq. No-op
-// returning 0 if r.session is nil (stand-alone room — typically a test
-// fixture).
-func (r *Room) appendToStore(msg ChatMessage) uint64 {
+// computed from current room membership and returns its Seq and the
+// store's time for it. If r.session is nil (stand-alone room — typically
+// a test fixture), it stores nothing and returns 0 and the current time;
+// likewise if storing fails.
+func (r *Room) appendToStore(msg ChatMessage) (uint64, time.Time) {
 	if r.session == nil {
-		return 0
+		return 0, time.Now()
 	}
 	visibleTo := r.session.AgentsInRoom(r.ID)
-	stored, _ := r.session.Store().Append(AppendOpts{
+	stored, err := r.session.Store().Append(AppendOpts{
 		SessionID: r.session.ID(),
 		RoomID:    r.ID,
 		Event:     MessagePostedEvent{Message: msg},
 		VisibleTo: visibleTo,
 	})
-	return stored.Seq
+	if err != nil {
+		return 0, time.Now()
+	}
+	return stored.Seq, stored.Time
 }
 
 // PostStream emits a streaming event without storing it. Used for
 // tokens, tool call progress, thinking indicators.
 func (r *Room) PostStream(ev Event) {
-	r.send(StreamEvent{Event: ev})
+	r.send(time.Now(), StreamEvent{Event: ev})
 }
 
 // PostEvent emits a chat event directly (AgentFinished, AgentPassed, etc.).
 // Not stored — these are runtime decisions, not conversation history.
 func (r *Room) PostEvent(ev ChatEvent) {
-	r.send(ev)
+	r.send(time.Now(), ev)
 }
 
 // PostUserInput routes user input: slash commands become UserCommandEvents,
@@ -168,7 +173,7 @@ func (r *Room) History() []ChatMessage {
 }
 
 // Events returns the channel for reading chat events.
-func (r *Room) Events() <-chan ChatEvent { return r.eventCh }
+func (r *Room) Events() <-chan TimedEvent { return r.eventCh }
 
 // Subscribe returns a new channel that receives all chat events.
 // Call Unsubscribe when done to clean up.

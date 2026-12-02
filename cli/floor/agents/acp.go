@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
+	acpclient "github.com/openfloorcontrol/ofc/acp"
 	"github.com/openfloorcontrol/ofc/blueprint"
 	"github.com/openfloorcontrol/ofc/floor"
 )
@@ -44,14 +45,15 @@ func (a *ACPAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 	client.OnThought = func(token string) {
 		turn.Stream(floor.ThoughtStreamed{AgentID: a.agent.ID, Token: token})
 	}
-	client.OnToolCall = func(id, title string) {
-		turn.Stream(floor.ToolCallStarted{AgentID: a.agent.ID, ID: id, Title: title})
+	client.OnToolCall = func(tc acpclient.ToolCall) {
+		turn.Stream(floor.ToolCallStarted{AgentID: a.agent.ID, ID: tc.ID, Title: tc.Title, Arguments: tc.Arguments})
 	}
 	client.OnToolOutput = func(id, output string) {
 		turn.Stream(floor.ToolCallOutput{AgentID: a.agent.ID, ID: id, Output: output})
 	}
-	client.OnToolResult = func(id, title, output string) {
-		turn.Stream(floor.ToolCallResult{AgentID: a.agent.ID, ID: id, Title: title, Output: output})
+	client.OnToolResult = func(tr acpclient.ToolResult) {
+		turn.Stream(floor.ToolCallResult{AgentID: a.agent.ID, ID: tr.ID, Title: tr.Title,
+			Arguments: tr.Arguments, Output: tr.Output, Duration: tr.Duration})
 	}
 
 	// Emit agent label before first token
@@ -64,7 +66,8 @@ func (a *ACPAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 	}
 	turn.Debug("ACP prompt for %s (%d blocks)", a.agent.ID, len(blocks))
 
-	stopReason, err := subproc.Prompt(ctx, blocks)
+	tokens, err := subproc.Prompt(ctx, blocks)
+	turn.ReportUsage(tokens)
 	if err != nil {
 		turn.Status(floor.AgentErrorEvent{
 			AgentID: a.agent.ID,
@@ -73,14 +76,14 @@ func (a *ACPAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 		})
 		return err
 	}
-	_ = stopReason
 
 	// Convert ACP tool interactions to floor tool interactions
 	var interactions []floor.ToolInteraction
 	for _, ti := range client.Interactions {
 		interactions = append(interactions, floor.ToolInteraction{
-			Command: ti.Command,
-			Output:  ti.Output,
+			Command:   ti.Command,
+			Output:    ti.Output,
+			Arguments: ti.Arguments,
 		})
 	}
 

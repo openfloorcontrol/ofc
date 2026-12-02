@@ -17,6 +17,9 @@ var (
 	evalEndpoint string
 	evalModel    string
 	evalAPIKey   string
+
+	// evalTemperature is the judge's temperature in standalone mode.
+	evalTemperature = 0.3
 )
 
 var evalCmd = &cobra.Command{
@@ -79,7 +82,7 @@ func resolveEvalConfig() (*blueprint.Blueprint, string, error) {
 					Endpoint:    evalEndpoint,
 					Model:       evalModel,
 					Key:         secret.Static(evalAPIKey),
-					Temperature: 0.3,
+					Temperature: &evalTemperature,
 					Activation:  "mention",
 					ToolContext: "full",
 				},
