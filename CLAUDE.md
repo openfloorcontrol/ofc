@@ -62,7 +62,7 @@ cli/                          # Go module (github.com/openfloorcontrol/ofc)
     session.go                # ACP agent subprocess lifecycle + handshake
     client.go                 # FloorClient: implements acpsdk.Client callbacks
     terminal.go               # TerminalManager for ACP terminal operations
-  llm/                        # OpenAI-compatible API client with streaming; the key is a secret.Source fetched per request
+  llm/                        # OpenAI-compatible API client with streaming; the key is a secret.Source fetched per request; retry.go: 429s are sent again after a wait
   usage/                      # usage.Usage: token counts as reported; nil = unknown, not 0; Sum keeps unknowns
   secret/                     # secret.Source: a literal, or a command printing a key/token (api_key_command, --token-command)
   furniture/                  # Shared interactive objects

@@ -28,7 +28,7 @@ func TestStreamsContent(t *testing.T) {
 
 	var streamed strings.Builder
 	result, err := client.ChatStream("test-model",
-		[]llm.Message{{Role: "user", Content: "hi"}}, 0.7, nil,
+		[]llm.Message{{Role: "user", Content: "hi"}}, nil,
 		llm.StreamHandler{OnToken: func(tok string) { streamed.WriteString(tok) }})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -54,7 +54,7 @@ func TestChunksArriveSeparately(t *testing.T) {
 	_, client := newServer(t, "", llmtest.Response{Chunks: []string{"Hel", "lo ", "there."}})
 
 	var tokens []string
-	result, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, 0.7, nil,
+	result, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, nil,
 		llm.StreamHandler{OnToken: func(tok string) { tokens = append(tokens, tok) }})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -77,7 +77,7 @@ func TestToolCalls(t *testing.T) {
 		},
 	})
 
-	result, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, 0.7, nil, llm.StreamHandler{})
+	result, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, nil, llm.StreamHandler{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestReasoningField(t *testing.T) {
 	})
 
 	var thoughts, tokens strings.Builder
-	result, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, 0.7, nil,
+	result, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, nil,
 		llm.StreamHandler{
 			OnToken:   func(s string) { tokens.WriteString(s) },
 			OnThought: func(s string) { thoughts.WriteString(s) },
@@ -130,7 +130,7 @@ func TestReasoningInlineTags(t *testing.T) {
 		Chunks: []string{"<th", "ink>weighing options</thi", "nk>Hello."},
 	})
 
-	result, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, 0.7, nil,
+	result, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, nil,
 		llm.StreamHandler{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -149,7 +149,7 @@ func TestThinkingModeNone(t *testing.T) {
 	_, client := newServer(t, "", llmtest.Response{Content: "<think>kept</think>Hello."})
 	client.Thinking = llm.Thinking{Mode: llm.ModeNone}
 
-	result, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, 0.7, nil,
+	result, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, nil,
 		llm.StreamHandler{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -170,7 +170,7 @@ func TestRecordsAuthorizationAndTools(t *testing.T) {
 	tool.Function.Name = "tasks__add_task"
 	tool.Function.Description = "Add a task"
 
-	if _, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, 0.7,
+	if _, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}},
 		[]llm.Tool{tool}, llm.StreamHandler{}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -187,7 +187,7 @@ func TestRecordsAuthorizationAndTools(t *testing.T) {
 func TestNoAPIKeyMeansNoAuthHeader(t *testing.T) {
 	mock, client := newServer(t, "", llmtest.Response{Content: "ok"})
 
-	if _, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, 0.7, nil, llm.StreamHandler{}); err != nil {
+	if _, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, nil, llm.StreamHandler{}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if got := mock.Requests()[0].Authorization; got != "" {
@@ -206,7 +206,7 @@ func TestKeyFetchedPerRequest(t *testing.T) {
 	}
 
 	for range 2 {
-		if _, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, 0.7, nil, llm.StreamHandler{}); err != nil {
+		if _, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, nil, llm.StreamHandler{}); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	}
@@ -221,7 +221,7 @@ func TestKeyErrorFailsCall(t *testing.T) {
 	mock, client := newServer(t, "", llmtest.Response{Content: "ok"})
 	client.Key = func(context.Context) (string, error) { return "", errors.New("vault locked") }
 
-	_, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, 0.7, nil, llm.StreamHandler{})
+	_, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, nil, llm.StreamHandler{})
 	if err == nil || !strings.Contains(err.Error(), "vault locked") {
 		t.Errorf("err = %v; want the key error", err)
 	}
@@ -234,11 +234,11 @@ func TestKeyErrorFailsCall(t *testing.T) {
 func TestScriptExhausted(t *testing.T) {
 	_, client := newServer(t, "", llmtest.Response{Content: "only one"})
 
-	if _, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, 0.7, nil, llm.StreamHandler{}); err != nil {
+	if _, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, nil, llm.StreamHandler{}); err != nil {
 		t.Fatalf("first call: %v", err)
 	}
 
-	_, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, 0.7, nil, llm.StreamHandler{})
+	_, err := client.ChatStream("m", []llm.Message{{Role: "user", Content: "hi"}}, nil, llm.StreamHandler{})
 	if err == nil {
 		t.Fatal("expected the second call to fail")
 	}

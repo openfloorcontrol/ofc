@@ -76,7 +76,7 @@ type AddressDecided struct {
 	Duration *time.Duration // how long the Addresser took; nil if unknown
 }
 
-// --- Emitted by the session loop to subscribers (never posted to a room) ---
+// --- Emitted by the session loop to subscribers (not posted to a room, except InfoEvent) ---
 
 // AgentStarted is emitted when the session loop dispatches an agent.
 type AgentStarted struct {
@@ -87,7 +87,8 @@ type AgentStarted struct {
 type AwaitingInput struct{}
 
 // InfoEvent is a status line from the session loop (room closed,
-// command result, unknown agent).
+// command result, unknown agent). An agent's turn may post one to its
+// room too.
 type InfoEvent struct {
 	Text string
 }

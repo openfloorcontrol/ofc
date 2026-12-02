@@ -216,6 +216,8 @@ func (t *TUIFrontend) logStreamEvent(ev floor.Event) {
 		t.out.Log("\n[%s]: ", e.AgentID)
 	case floor.TokenStreamed:
 		t.out.Log("%s", e.Token)
+	case floor.ModelRetry:
+		t.out.Log("%s\n", retryText(e))
 	case floor.ToolCallStarted:
 		t.out.Log("\n  > %s\n", e.Title)
 	case floor.ToolCallResult:
@@ -377,6 +379,12 @@ func (m *tuiModel) handleDisplayEvent(ev floor.Event) (tea.Model, tea.Cmd) {
 			m.thinking = true
 			m.appendContent(fmt.Sprintf("%sthinking...%s", Dim, Reset))
 		}
+	case floor.ModelRetry:
+		if m.thinking {
+			m.thinking = false
+			m.replaceThinking(e.AgentID)
+		}
+		m.appendContent(fmt.Sprintf("%s%s%s\n", Dim, retryText(e), Reset))
 	case floor.AgentLabel:
 		m.thinking = false
 		m.replaceThinking(e.AgentID)

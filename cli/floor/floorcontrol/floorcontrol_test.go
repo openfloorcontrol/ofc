@@ -4,6 +4,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/openfloorcontrol/ofc/blueprint"
 	"github.com/openfloorcontrol/ofc/floor"
@@ -80,6 +81,32 @@ func TestDecideUsage(t *testing.T) {
 		case reported && (addr.Usage == nil || *addr.Usage.InputTokens != 200 || *addr.Usage.TotalTokens != 210):
 			t.Errorf("usage = %+v, want the sum", addr.Usage)
 		}
+	}
+}
+
+func TestDecideLimits(t *testing.T) {
+	a, mock := addresser(t, blueprint.FloorControl{OutputLimit: 40, Effort: "none", DecisionTemperature: 0.4},
+		llmtest.Response{Content: "nobody"})
+	a.Decide(shop("@user: hi"))
+	if got := mock.Requests()[0].Temperature; got == nil || *got != 0.4 {
+		t.Errorf("temperature = %v, want 0.4", got)
+	}
+	if got := mock.Requests()[0].ReasoningEffort; got == nil || *got != "none" {
+		t.Errorf("reasoning_effort = %v, want none", got)
+	}
+	if got := mock.Requests()[0].MaxTokens; got == nil || *got != 40 {
+		t.Errorf("max_tokens = %v, want 40", got)
+	}
+}
+
+// A rate-limited decision is made all the same.
+func TestDecideRateLimited(t *testing.T) {
+	a, _ := addresser(t, blueprint.FloorControl{},
+		llmtest.Response{Status: 429, Content: `{"extra_fields":{"retry_after_ms":20}}`},
+		llmtest.Response{Content: "call @maya"})
+	addr := a.Decide(shop("@user: Maya?")).Address
+	if addr.AgentID != "@maya" || addr.Attempts != 2 || addr.RetryTime < 20*time.Millisecond {
+		t.Errorf("address = %+v", addr)
 	}
 }
 

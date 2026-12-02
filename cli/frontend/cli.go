@@ -291,6 +291,10 @@ func (f *CLIFrontend) renderStream(ev floor.Event, roomID string) {
 		}
 		f.out.Terminal("\r\033[K%s%sthinking… (%ds)%s", f.agentLabel, Dim,
 			int(time.Since(f.thinkingSince).Seconds()), Reset)
+	case floor.ModelRetry:
+		f.endToolOutput()
+		f.clearThinking()
+		f.out.Print("%s%s%s\n%s", Dim, retryText(e), Reset, f.agentLabel)
 	case floor.TokenStreamed:
 		f.clearThinking()
 		token := e.Token
@@ -342,6 +346,14 @@ func (f *CLIFrontend) endToolOutput() {
 		f.out.Print("\n")
 	}
 	f.out.Print("\n")
+}
+
+// retryText says that a model request waits for its rate limit.
+func retryText(e floor.ModelRetry) string {
+	if e.Wait == nil {
+		return "rate limited, retrying"
+	}
+	return fmt.Sprintf("rate limited, retrying in %.1fs", e.Wait.Seconds())
 }
 
 // clearThinking removes the collapsed reasoning line and puts the agent label

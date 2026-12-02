@@ -301,7 +301,8 @@ The `GET /api/v1/floors/{f}/sessions/:id/events` endpoint streams Server-Sent Ev
 | `tool_call_started` | `agent_id`, `id`, `title`, `arguments` | Agent started a tool call; sent again for the same `id` if the agent refines it |
 | `tool_call_output` | `agent_id`, `id`, `output` | Incremental output from a running tool |
 | `tool_call_result` | `agent_id`, `id`, `title`, `arguments`, `output`, `duration_ms` | Tool call ended, successfully or not |
-| `model_call` | `agent_id`, `model`, `duration_ms`, `first_token_ms`, `usage` | An LLM agent's request to its model ended |
+| `model_retry` | `agent_id`, `model`, `attempt`, `wait_ms`, `error` | An LLM agent's request was rate limited and will be sent again after the wait |
+| `model_call` | `agent_id`, `model`, `duration_ms`, `first_token_ms`, `attempts`, `retry_ms`, `finish_reason`, `usage` | An LLM agent's request to its model ended; `finish_reason` is the provider's (`length`: cut off) |
 | `agent_finished` | `agent_id`, `duration_ms`, `usage` | Agent's turn ended; its message, pass or error follows |
 | `message_posted` | `message` | Final message posted to chat (with `from`, `content`, `tool_interactions`, `attachments`) |
 
@@ -309,7 +310,7 @@ The `GET /api/v1/floors/{f}/sessions/:id/events` endpoint streams Server-Sent Ev
 
 | Event | Fields | Description |
 |-------|--------|-------------|
-| `address_decided` | `kind`, `agent_id`, `reason`, `duration_ms`, and if a model decided `model`, `usage` | Whom the last message addresses (`call`, `chime`, `nobody`), with floor control's reason |
+| `address_decided` | `kind`, `agent_id`, `reason`, `duration_ms`, and if a model decided `model`, `attempts`, `retry_ms`, `usage` | Whom the last message addresses (`call`, `chime`, `nobody`), with floor control's reason |
 | `agent_passed` | `agent_id` | Agent declined to respond (`[PASS]`) |
 | `agent_error` | `agent_id`, `error` | Agent encountered an error |
 | `awaiting_input` | | The floor is the user's |
@@ -318,7 +319,7 @@ The `GET /api/v1/floors/{f}/sessions/:id/events` endpoint streams Server-Sent Ev
 
 | Event | Fields | Description |
 |-------|--------|-------------|
-| `system_info` | `text` | A note from the floor (room closed, `max_agent_turns` reached, …) |
+| `system_info` | `text` | A note from the floor (room closed, `max_agent_turns` or `max_model_calls` reached, reply cut off, …) |
 | `session_cleared` | | `/clear` emptied the conversation |
 | `session_stopped` | | The session ended (`/quit`) |
 

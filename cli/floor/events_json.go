@@ -96,13 +96,29 @@ func chatEventJSON(ev ChatEvent) map[string]interface{} {
 				"token":    se.Token,
 			}
 		case ModelCall:
+			var finishReason *string // null if unknown
+			if se.FinishReason != "" {
+				finishReason = &se.FinishReason
+			}
 			return map[string]interface{}{
 				"type":           "model_call",
+				"finish_reason":  finishReason,
 				"agent_id":       se.AgentID,
 				"model":          se.Model,
 				"duration_ms":    durationMS(se.Duration),
 				"first_token_ms": durationMS(se.FirstToken),
+				"attempts":       se.Attempts,
+				"retry_ms":       durationMS(se.RetryTime),
 				"usage":          se.Usage,
+			}
+		case ModelRetry:
+			return map[string]interface{}{
+				"type":     "model_retry",
+				"agent_id": se.AgentID,
+				"model":    se.Model,
+				"attempt":  se.Attempt,
+				"wait_ms":  durationMS(se.Wait),
+				"error":    se.Error,
 			}
 		case FurnitureUpdated:
 			return map[string]interface{}{
@@ -156,6 +172,8 @@ func chatEventJSON(ev ChatEvent) map[string]interface{} {
 		}
 		if e.Address.Model != "" {
 			payload["model"] = e.Address.Model
+			payload["attempts"] = e.Address.Attempts
+			payload["retry_ms"] = durationMS(&e.Address.RetryTime)
 			payload["usage"] = e.Address.Usage
 		}
 		return payload
@@ -192,6 +210,11 @@ type eventJSON struct {
 	Model        string          `json:"model"`
 	DurationMS   *float64        `json:"duration_ms"`
 	FirstTokenMS *float64        `json:"first_token_ms"`
+	Attempt      int             `json:"attempt"`
+	Attempts     int             `json:"attempts"`
+	WaitMS       *float64        `json:"wait_ms"`
+	RetryMS      *float64        `json:"retry_ms"`
+	FinishReason string          `json:"finish_reason"`
 	Usage        *usage.Usage    `json:"usage"`
 }
 
@@ -252,7 +275,12 @@ func ParseEventJSON(data []byte) (TaggedEvent, error) {
 		ev = StreamEvent{Event: AgentLabel{AgentID: j.AgentID}}
 	case "model_call":
 		ev = StreamEvent{Event: ModelCall{AgentID: j.AgentID, Model: j.Model,
-			Duration: parseMS(j.DurationMS), FirstToken: parseMS(j.FirstTokenMS), Usage: j.Usage}}
+			Duration: parseMS(j.DurationMS), FirstToken: parseMS(j.FirstTokenMS),
+			Attempts: j.Attempts, RetryTime: parseMS(j.RetryMS),
+			FinishReason: j.FinishReason, Usage: j.Usage}}
+	case "model_retry":
+		ev = StreamEvent{Event: ModelRetry{AgentID: j.AgentID, Model: j.Model,
+			Attempt: j.Attempt, Wait: parseMS(j.WaitMS), Error: j.Error}}
 	case "furniture_updated":
 		ev = StreamEvent{Event: FurnitureUpdated{Name: j.Name}}
 	case "agent_finished":
@@ -272,8 +300,12 @@ func ParseEventJSON(data []byte) (TaggedEvent, error) {
 	case "session_stopped":
 		ev = SessionStopped{}
 	case "address_decided":
-		ev = AddressDecided{Duration: parseMS(j.DurationMS), Address: Address{Kind: AddressKind(j.Kind),
-			AgentID: j.AgentID, Reason: j.Reason, Model: j.Model, Usage: j.Usage}}
+		addr := Address{Kind: AddressKind(j.Kind), AgentID: j.AgentID, Reason: j.Reason,
+			Model: j.Model, Attempts: j.Attempts, Usage: j.Usage}
+		if d := parseMS(j.RetryMS); d != nil {
+			addr.RetryTime = *d
+		}
+		ev = AddressDecided{Duration: parseMS(j.DurationMS), Address: addr}
 	default:
 		return TaggedEvent{}, fmt.Errorf("unknown event type %q", j.Type)
 	}

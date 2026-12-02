@@ -27,7 +27,9 @@ func TestParseEventJSONRoundTrip(t *testing.T) {
 		StreamEvent{Event: AgentLabel{AgentID: "@a"}},
 		StreamEvent{Event: FurnitureUpdated{Name: "tasks"}},
 		StreamEvent{Event: ModelCall{AgentID: "@a", Model: "m", Duration: ptr(2 * time.Second),
-			FirstToken: ptr(time.Second), Usage: &usage.Usage{InputTokens: ptr(3), CachedTokens: ptr(0)}}},
+			FirstToken: ptr(time.Second), Attempts: 2, RetryTime: ptr(3 * time.Second), FinishReason: "length",
+			Usage: &usage.Usage{InputTokens: ptr(3), CachedTokens: ptr(0)}}},
+		StreamEvent{Event: ModelRetry{AgentID: "@a", Model: "m", Attempt: 1, Wait: ptr(3 * time.Second), Error: "API error 429"}},
 		StreamEvent{Event: ModelCall{AgentID: "@a", Model: "m", Duration: ptr(time.Second)}},
 		AgentFinished{AgentID: "@a", Duration: ptr(time.Second), Usage: &usage.Usage{TotalTokens: ptr(5)}},
 		AgentFinished{AgentID: "@a", Duration: ptr(time.Second)},
@@ -40,7 +42,7 @@ func TestParseEventJSONRoundTrip(t *testing.T) {
 		SessionStopped{},
 		AddressDecided{Address: Address{Kind: AddressCall, AgentID: "@a", Reason: "asked by name"}},
 		AddressDecided{Duration: ptr(time.Millisecond), Address: Address{Kind: AddressNobody, Model: "m",
-			Usage: &usage.Usage{InputTokens: ptr(7)}}},
+			Attempts: 2, RetryTime: time.Second, Usage: &usage.Usage{InputTokens: ptr(7)}}},
 	}
 	at := time.Date(2026, 12, 1, 10, 0, 0, 123456000, time.UTC)
 	for _, ev := range events {
@@ -77,14 +79,14 @@ func TestEventJSONUnknowns(t *testing.T) {
 		ev   ChatEvent
 		want string
 	}{
-		{StreamEvent{Event: ModelCall{AgentID: "@a", Model: "m"}},
-			`{"agent_id":"@a","duration_ms":null,"first_token_ms":null,"model":"m","time":null,"type":"model_call","usage":null}`},
+		{StreamEvent{Event: ModelCall{AgentID: "@a", Model: "m", Attempts: 1}},
+			`{"agent_id":"@a","attempts":1,"duration_ms":null,"finish_reason":null,"first_token_ms":null,"model":"m","retry_ms":null,"time":null,"type":"model_call","usage":null}`},
 		{AgentFinished{AgentID: "@a", Usage: &usage.Usage{InputTokens: ptr(0)}},
 			`{"agent_id":"@a","duration_ms":null,"time":null,"type":"agent_finished","usage":{"input_tokens":0,"output_tokens":null,"total_tokens":null,"cached_tokens":null,"reasoning_tokens":null}}`},
 		{AddressDecided{Address: Address{Kind: AddressNobody}},
 			`{"agent_id":"","duration_ms":null,"kind":"nobody","reason":"","time":null,"type":"address_decided"}`},
-		{AddressDecided{Address: Address{Kind: AddressNobody, Model: "m"}},
-			`{"agent_id":"","duration_ms":null,"kind":"nobody","model":"m","reason":"","time":null,"type":"address_decided","usage":null}`},
+		{AddressDecided{Address: Address{Kind: AddressNobody, Model: "m", Attempts: 1}},
+			`{"agent_id":"","attempts":1,"duration_ms":null,"kind":"nobody","model":"m","reason":"","retry_ms":0,"time":null,"type":"address_decided","usage":null}`},
 		{StreamEvent{Event: ToolCallResult{AgentID: "@a", ID: "1"}},
 			`{"agent_id":"@a","arguments":null,"duration_ms":null,"id":"1","output":"","time":null,"title":"","type":"tool_call_result"}`},
 	}

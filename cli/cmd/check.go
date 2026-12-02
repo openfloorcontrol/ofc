@@ -151,12 +151,19 @@ only, no system prompt is sent.`,
 		messages = append(messages, user)
 
 		client := llm.NewClient(t.Endpoint, t.Key)
-		_, err = client.ChatStream(t.Model, messages, t.Temperature, nil, llm.StreamHandler{
+		client.MaxTokens = t.OutputLimit
+		client.ReasoningEffort = t.Effort
+		client.Temperature = t.Temperature
+		result, err := client.ChatStream(t.Model, messages, nil, llm.StreamHandler{
 			OnToken: func(s string) { fmt.Print(s) },
+			OnRetry: func(r llm.Retry) { fmt.Fprintf(os.Stderr, "rate limited, retrying in %.1fs\n", r.Wait.Seconds()) },
 		})
 		fmt.Println()
 		if err != nil {
 			fatal(err)
+		}
+		if result.CutOff() {
+			fmt.Fprintln(os.Stderr, "the reply was cut off (finish_reason length)")
 		}
 	},
 }
@@ -168,7 +175,9 @@ type target struct {
 	Key          secret.Source
 	Model        string
 	SystemPrompt string  // agent prompt (empty for raw endpoint)
-	Temperature  float64
+	Temperature  *float64 // nil sends none
+	OutputLimit  int // in tokens, 0 for none
+	Effort       string
 }
 
 // resolveTargets picks the target set for a check command.
@@ -184,11 +193,10 @@ func resolveTargets(agentRef string) ([]target, error) {
 
 	if agentRef == "" && flagEndpoint {
 		return []target{{
-			Label:       checkEndpoint,
-			Endpoint:    strings.TrimSuffix(checkEndpoint, "/"),
-			Key:         secret.Static(checkKey),
-			Model:       checkModel,
-			Temperature: 0.7,
+			Label:    checkEndpoint,
+			Endpoint: strings.TrimSuffix(checkEndpoint, "/"),
+			Key:      secret.Static(checkKey),
+			Model:    checkModel,
 		}}, nil
 	}
 
@@ -251,6 +259,8 @@ func targetFromAgent(a *blueprint.Agent) target {
 		Model:        model,
 		SystemPrompt: systemPrompt,
 		Temperature:  a.Temperature,
+		OutputLimit:  a.OutputLimit,
+		Effort:       a.Effort,
 	}
 }
 

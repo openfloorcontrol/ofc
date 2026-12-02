@@ -130,9 +130,13 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 type Request struct {
 	Model       string    `json:"model"`
 	Messages    []Message `json:"messages"`
-	Temperature float64   `json:"temperature"`
+	Temperature *float64  `json:"temperature"` // nil if not sent
 	Stream      bool      `json:"stream"`
+	MaxTokens   *int      `json:"max_tokens"` // nil if not sent
 	Tools       []Tool    `json:"tools,omitempty"`
+
+	ReasoningEffort *string         `json:"reasoning_effort"` // nil if not sent
+	ResponseFormat  json.RawMessage `json:"response_format"`  // nil if not sent
 
 	StreamOptions struct {
 		IncludeUsage bool `json:"include_usage"`
@@ -165,6 +169,13 @@ type Response struct {
 	// choices if the request has stream_options.include_usage. Empty
 	// sends none.
 	Usage string
+
+	// FinishReason is "stop", or "tool_calls" with ToolCalls, unless set.
+	FinishReason string
+
+	// Status, if set, makes the reply an error with that HTTP status and
+	// Content as its body.
+	Status int
 }
 
 func (r Response) frames() []string {
@@ -232,6 +243,10 @@ func (m *Mock) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	m.next++
 	m.mu.Unlock()
 
+	if resp.Status != 0 {
+		http.Error(w, resp.Content, resp.Status)
+		return
+	}
 	if !req.StreamOptions.IncludeUsage {
 		resp.Usage = ""
 	}
@@ -324,6 +339,9 @@ func writeStream(w http.ResponseWriter, model string, resp Response) {
 	finish := "stop"
 	if len(resp.ToolCalls) > 0 {
 		finish = "tool_calls"
+	}
+	if resp.FinishReason != "" {
+		finish = resp.FinishReason
 	}
 	send(wireDelta{}, finish)
 	if resp.Usage != "" {

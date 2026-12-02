@@ -40,7 +40,7 @@ furniture:
 | `name` | yes | Floor name, shown in the header |
 | `description` | no | Short description of the floor |
 | `models` | no | The blueprint's own models, by name — see [Models](#models) |
-| `defaults` | no | Default `model` and `thinking` for all agents |
+| `defaults` | no | Default `model`, `thinking`, `max_model_calls`, `max_output_tokens`, `reasoning_effort` and `temperature` for all LLM agents |
 | `agents` | yes | List of agents on this floor |
 | `furniture` | no | List of shared furniture (task boards, MCP servers, sandboxes) |
 | `floor_control` | no | How the floor decides who speaks next — see [Floor control](#floor-control) |
@@ -184,6 +184,93 @@ When the floor starts it prints where each agent's model came from:
 ```
 
 `model` is for LLM agents; an ACP agent chooses its own model.
+
+#### Output limit
+
+`max_output_tokens` is where a model is cut off in one call, for example to
+keep a small model from generating without end:
+
+```yaml
+models:
+  small:
+    endpoint: http://localhost:11434/v1
+    model: qwen3:8b
+    max_output_tokens: 2000               # every agent on this model
+
+agents:
+  - id: "@helper"
+    model: groq/qwen38                    # from mf
+    max_output_tokens: 4000               # this agent's, before its model's
+```
+
+The agent's limit applies, else its model's, else the one under `defaults:`.
+0 means no limit, also where a later one is set; without any limit ofc sends
+none, and the model's own applies. The floor control model has its model's
+limit, or `floor_control.max_output_tokens`, but not the one of `defaults:`.
+It is sent as `max_tokens`.
+
+Reasoning normally counts, so a low limit can cut a reasoning model off
+before it answers. A cut-off reply is posted as it is, with a `system_info`
+note; a tool call that was cut off fails, and the model sees the error. The
+limit is for one model call: a turn has up to `max_model_calls` of them.
+
+#### Temperature
+
+`temperature` can be set where `max_output_tokens` can, with the same
+precedence. Unset, ofc sends none, and the model's own default applies; some
+models, such as reasoning models, accept no other. `0` is sent as 0.
+
+The floor control model has `floor_control.temperature`, else its model's, else
+0, so that the same conversation is decided the same way; the one of
+`defaults:` doesn't apply to it.
+
+#### Response format
+
+`response_format` makes an LLM agent answer in a given format, such as JSON
+following a schema, for example for `ofc run` one-shot commands whose answer a
+script reads. It is sent as it is, as the `response_format` of every model call
+of the agent's turns. YAML takes JSON as it is, so it can be written either way:
+
+```yaml
+agents:
+  - id: "@grader"
+    response_format: {"type": "json_schema", "json_schema": {"name": "grade", "strict": true,
+      "schema": {"type": "object", "properties": {"score": {"type": "integer"}, "reason": {"type": "string"}},
+                 "required": ["score", "reason"], "additionalProperties": false}}}
+  - id: "@reviewer"
+    response_format_file: review.format.json   # relative to the blueprint
+```
+
+It must be a mapping with a `type`; what else it takes (`json_object`,
+`json_schema`, …) depends on the provider, and one it doesn't take fails the
+turn with its error. The answer is the agent's message as it is, so other agents
+see the JSON too. An agent with a format can still call tools first. It can only
+`[PASS]` if its format allows that text.
+
+#### Reasoning effort
+
+`reasoning_effort` is how much a model reasons before it answers. It can be set
+where `max_output_tokens` can, with the same precedence; `""` means it isn't
+sent, also where a later one is set:
+
+```yaml
+models:
+  thinker:
+    endpoint: https://api.openai.com/v1
+    model: gpt-5
+    api_key: ${OPENAI_API_KEY}
+    reasoning_effort: high
+
+agents:
+  - id: "@helper"
+    model: groq/qwen38                    # from mf
+    reasoning_effort: none
+```
+
+ofc sends the value as it is. Which ones there are (`none`, `minimal`, `low`,
+`medium`, `high`, …) depends on the model and provider; one they don't know
+fails the agent's turn with their error. [`thinking`](#thinking) is something
+else: how ofc tells reasoning from the answer.
 
 #### Images
 
@@ -373,7 +460,6 @@ as for any furniture that isn't on the floor.
 | `turn_prompt` | | When this agent should get the floor, for the floor control model — see [Floor control](#floor-control) |
 | `tool_context` | `"full"` | How much of other agents' tool output to include: `"full"`, `"summary"`, or `"none"` |
 | `furniture` | `[]` | The furniture this agent can use (e.g. `[tasks, fs]`) — see [Agent access](#agent-access) |
-| `temperature` | `0.7` | LLM temperature |
 
 **LLM-only fields:**
 
@@ -382,6 +468,18 @@ as for any furniture that isn't on the floor.
 | `model` | `defaults.model` | A model from the blueprint's `models:`, else an mf address — see [Models](#models) |
 | `thinking` | `defaults.thinking`, else `auto` | How reasoning is separated: `auto`, `field`, `tags`, `none` — see [Thinking](#thinking) |
 | `thinking_tags` | `["<think>", "</think>"]` | Inline tag pair to scan for |
+| `max_output_tokens` | the model's, else `defaults.max_output_tokens`, else no limit | Where the model is cut off in one call; `0` for no limit — see [Output limit](#output-limit) |
+| `temperature` | the model's, else `defaults.temperature`, else not sent | Sampling temperature, 0 or more — see [Temperature](#temperature) |
+| `response_format` | | The format of the agent's answers, e.g. a JSON schema — see [Response format](#response-format) |
+| `response_format_file` | | A JSON file with the `response_format` (relative to blueprint dir). Cannot be used together with `response_format`. |
+| `reasoning_effort` | the model's, else `defaults.reasoning_effort`, else not sent | How much the model reasons, in the provider's terms — see [Reasoning effort](#reasoning-effort) |
+| `max_model_calls` | `defaults.max_model_calls`, else `10` | Requests the agent may make to its model in one turn, 1 or more — see below |
+
+A turn takes one model call, plus one after each round of tool calls (a round may
+have several calls). A call that is sent again after a rate limit counts once. At `max_model_calls`, the agent runs the last round's tools,
+posts the text it has so far, and a `system_info` note says it was stopped. Keep
+it low for small models, which may loop, and raise it for strong models with long
+tasks.
 
 **ACP-only fields:**
 
@@ -549,6 +647,9 @@ floor_control:
   max_agent_turns: 6      # agent turns after a user message before the user gets the floor back
   default_agent: "@hiro"  # answers a user message that addresses nobody
   followup_agent: "@hiro" # may add to another agent's answer before the user gets the floor
+  # max_output_tokens: 200  # cuts the model off, see Output limit
+  # reasoning_effort: none  # see Reasoning effort
+  # temperature: 0          # the default; see Temperature
   # prompt: …             # replaces the general instructions
 
 agents:

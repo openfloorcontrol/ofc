@@ -35,6 +35,18 @@ func (a *LLMAgent) AgentID() string { return a.agent.ID }
 func (a *LLMAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 	client := llmsdk.NewClient(a.agent.Endpoint, a.agent.Key)
 	client.Thinking = thinkingConfig(a.agent)
+	client.MaxTokens = a.agent.OutputLimit
+	client.ReasoningEffort = a.agent.Effort
+	client.Temperature = a.agent.Temperature
+	if a.agent.ResponseFormat != nil {
+		format, err := json.Marshal(a.agent.ResponseFormat)
+		if err != nil {
+			err = fmt.Errorf("agent %s: response_format: %w", a.agent.ID, err)
+			turn.Status(floor.AgentErrorEvent{AgentID: a.agent.ID, Err: err})
+			return err
+		}
+		client.ResponseFormat = format
+	}
 	messages, err := a.buildContext(turn)
 	if err != nil {
 		turn.Status(floor.AgentErrorEvent{AgentID: a.agent.ID, Err: err})
@@ -44,12 +56,13 @@ func (a *LLMAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 
 	var fullResponse, fullReasoning strings.Builder
 	var interactions []floor.ToolInteraction
-	maxIterations := 10
+	limit := a.agent.ModelCallLimit()
+	limited := true // until an answer comes without tool calls
 
 	// Emit agent label before first token
 	turn.Stream(floor.AgentLabel{AgentID: a.agent.ID})
 
-	for i := 0; i < maxIterations; i++ {
+	for range limit {
 		// Check for cancellation
 		select {
 		case <-ctx.Done():
@@ -57,8 +70,7 @@ func (a *LLMAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 		default:
 		}
 
-		start := time.Now()
-		result, err := client.ChatStream(a.agent.Model, messages, a.agent.Temperature, tools,
+		result, err := client.ChatStream(a.agent.Model, messages, tools,
 			llmsdk.StreamHandler{
 				OnToken: func(token string) {
 					turn.Stream(floor.TokenStreamed{AgentID: a.agent.ID, Token: token})
@@ -66,13 +78,30 @@ func (a *LLMAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 				OnThought: func(token string) {
 					turn.Stream(floor.ThoughtStreamed{AgentID: a.agent.ID, Token: token})
 				},
+				OnRetry: func(r llmsdk.Retry) {
+					turn.Stream(floor.ModelRetry{AgentID: a.agent.ID, Model: a.agent.Model,
+						Attempt: r.Attempt, Wait: ptr(r.Wait), Error: r.Err.Error()})
+				},
 			})
-		call := floor.ModelCall{AgentID: a.agent.ID, Model: a.agent.Model, Duration: ptr(time.Since(start))}
-		if result != nil {
-			call.FirstToken, call.Usage = result.FirstToken, result.Usage
+		turn.Stream(floor.ModelCall{
+			AgentID:    a.agent.ID,
+			Model:      a.agent.Model,
+			Duration:   ptr(result.Duration),
+			FirstToken: result.FirstToken,
+			Attempts:   result.Attempts,
+			RetryTime:  ptr(result.RetryTime),
+			Usage:      result.Usage,
+
+			FinishReason: result.FinishReason,
+		})
+		turn.ReportUsage(result.Usage)
+		if result.CutOff() {
+			limit := "the model's own limit"
+			if n := a.agent.OutputLimit; n > 0 {
+				limit = fmt.Sprintf("max_output_tokens: %d", n)
+			}
+			turn.Status(floor.InfoEvent{Text: fmt.Sprintf("%s's reply was cut off (%s)", a.agent.ID, limit)})
 		}
-		turn.Stream(call)
-		turn.ReportUsage(call.Usage)
 		if err != nil {
 			turn.Status(floor.AgentErrorEvent{
 				AgentID: a.agent.ID,
@@ -87,6 +116,7 @@ func (a *LLMAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 
 		// No tool calls — done
 		if len(result.ToolCalls) == 0 {
+			limited = false
 			break
 		}
 
@@ -118,6 +148,10 @@ func (a *LLMAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 				ToolCallID: ex.Call.ID,
 			})
 		}
+	}
+
+	if limited {
+		turn.Status(floor.InfoEvent{Text: fmt.Sprintf("%s stopped at its limit of model calls (max_model_calls: %d)", a.agent.ID, limit)})
 	}
 
 	content := fullResponse.String()

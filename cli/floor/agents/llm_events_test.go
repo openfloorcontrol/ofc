@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/openfloorcontrol/ofc/blueprint"
 	"github.com/openfloorcontrol/ofc/floor"
@@ -18,11 +19,22 @@ import (
 // scripted model and returns the events of its room.
 func llmEvents(t *testing.T, script ...llmtest.Response) []floor.ChatEvent {
 	t.Helper()
-	srv := httptest.NewServer(llmtest.New().Script(script...))
+	events, _ := llmEventsWith(t, blueprint.Agent{}, script...)
+	return events
+}
+
+// llmEventsWith is llmEvents with the agent's limits taken from limits; it
+// also returns the model, for its requests.
+func llmEventsWith(t *testing.T, limits blueprint.Agent, script ...llmtest.Response) ([]floor.ChatEvent, *llmtest.Mock) {
+	t.Helper()
+	mock := llmtest.New().Script(script...)
+	srv := httptest.NewServer(mock)
 	t.Cleanup(srv.Close)
 
 	bp := &blueprint.Blueprint{Name: "test", Agents: []blueprint.Agent{{
 		ID: "@a", Endpoint: srv.URL + "/v1", Model: "m", Furniture: []string{"tasks"},
+		MaxModelCalls: limits.MaxModelCalls, OutputLimit: limits.OutputLimit, Effort: limits.Effort,
+		ResponseFormat: limits.ResponseFormat, Temperature: limits.Temperature,
 	}}}
 	f := floor.NewFloor(bp)
 	f.Furniture["tasks"] = furniture.NewTaskBoard()
@@ -40,7 +52,18 @@ func llmEvents(t *testing.T, script ...llmtest.Response) []floor.ChatEvent {
 	turn := floor.NewAgentTurn(sess, sess.MainRoom, f, "@a")
 	agents.NewLLM(&bp.Agents[0]).Run(context.Background(), turn)
 	sess.Close()
-	return <-done
+	return <-done, mock
+}
+
+// infos picks the texts of the InfoEvents.
+func infos(events []floor.ChatEvent) []string {
+	var out []string
+	for _, ev := range events {
+		if info, ok := ev.(floor.InfoEvent); ok {
+			out = append(out, info.Text)
+		}
+	}
+	return out
 }
 
 // streamed picks the stream events of type T.
@@ -168,6 +191,125 @@ func TestPassFinishesTheTurn(t *testing.T) {
 		Usage: `{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}`})
 	if u := finished(t, events).Usage; u == nil || *u.TotalTokens != 2 {
 		t.Errorf("usage = %s", usageJSON(u))
+	}
+}
+
+// A rate-limited request is one model call, which doesn't count the
+// rejected attempts as unknown usage.
+func TestModelRetryEvents(t *testing.T) {
+	events := llmEvents(t,
+		llmtest.Response{Status: 429, Content: `{"extra_fields":{"retry_after_ms":20}}`},
+		llmtest.Response{Content: "hi", Usage: `{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}`})
+
+	retries := streamed[floor.ModelRetry](events)
+	if len(retries) != 1 || retries[0].AgentID != "@a" || retries[0].Attempt != 1 || *retries[0].Wait < 20*time.Millisecond {
+		t.Errorf("retries = %+v", retries)
+	}
+	calls := streamed[floor.ModelCall](events)
+	if len(calls) != 1 || calls[0].Attempts != 2 || *calls[0].RetryTime < 20*time.Millisecond {
+		t.Errorf("model calls = %+v", calls)
+	}
+	if u := finished(t, events).Usage; u == nil || *u.TotalTokens != 2 {
+		t.Errorf("usage = %s", usageJSON(u))
+	}
+}
+
+// At its limit, the agent posts what it has, with a note. An answer in
+// the last allowed call is an ordinary one.
+func TestModelCallLimit(t *testing.T) {
+	tool := llmtest.Response{Content: "Looking. ", ToolCalls: []llmtest.Call{{Name: "tasks__list_tasks"}}}
+	for _, c := range []struct {
+		script  []llmtest.Response
+		limited bool
+		content string
+	}{
+		{[]llmtest.Response{tool, tool, tool}, true, "Looking. Looking. "},
+		{[]llmtest.Response{tool, {Content: "Done."}}, false, "Looking. Done."},
+	} {
+		limit := 2
+		events, _ := llmEventsWith(t, blueprint.Agent{MaxModelCalls: &limit}, c.script...)
+		if n := len(streamed[floor.ModelCall](events)); n != 2 {
+			t.Errorf("%d model calls, want 2", n)
+		}
+		notes := infos(events)
+		if c.limited && (len(notes) != 1 || notes[0] != "@a stopped at its limit of model calls (max_model_calls: 2)") ||
+			!c.limited && len(notes) != 0 {
+			t.Errorf("limited %v: notes = %q", c.limited, notes)
+		}
+		finished(t, events)
+		if mp, ok := events[len(events)-1].(floor.MessagePosted); !ok || mp.Message.Content != c.content {
+			t.Errorf("last event = %+v, want message %q", events[len(events)-1], c.content)
+		}
+	}
+}
+
+// The limit goes to the model, and a reply it cuts off is posted with a
+// note.
+func TestOutputLimit(t *testing.T) {
+	events, mock := llmEventsWith(t, blueprint.Agent{OutputLimit: 7},
+		llmtest.Response{Content: "on and on", FinishReason: "length"})
+	if got := mock.Requests()[0].MaxTokens; got == nil || *got != 7 {
+		t.Errorf("max_tokens = %v, want 7", got)
+	}
+	if got := infos(events); len(got) != 1 || got[0] != "@a's reply was cut off (max_output_tokens: 7)" {
+		t.Errorf("notes = %q", got)
+	}
+	if calls := streamed[floor.ModelCall](events); len(calls) != 1 || calls[0].FinishReason != "length" {
+		t.Errorf("model calls = %+v", calls)
+	}
+	if mp, ok := events[len(events)-1].(floor.MessagePosted); !ok || mp.Message.Content != "on and on" {
+		t.Errorf("last event = %+v", events[len(events)-1])
+	}
+}
+
+func TestReasoningEffort(t *testing.T) {
+	_, mock := llmEventsWith(t, blueprint.Agent{Effort: "low"}, llmtest.Response{Content: "hi"})
+	if got := mock.Requests()[0].ReasoningEffort; got == nil || *got != "low" {
+		t.Errorf("reasoning_effort = %v, want low", got)
+	}
+	_, mock = llmEventsWith(t, blueprint.Agent{}, llmtest.Response{Content: "hi"})
+	if got := mock.Requests()[0].ReasoningEffort; got != nil {
+		t.Errorf("reasoning_effort = %q, want it not sent", *got)
+	}
+}
+
+// A temperature of 0 is sent; none sends none.
+func TestTemperature(t *testing.T) {
+	zero := 0.0
+	_, mock := llmEventsWith(t, blueprint.Agent{Temperature: &zero}, llmtest.Response{Content: "hi"})
+	if got := mock.Requests()[0].Temperature; got == nil || *got != 0 {
+		t.Errorf("temperature = %v, want 0", got)
+	}
+	_, mock = llmEventsWith(t, blueprint.Agent{}, llmtest.Response{Content: "hi"})
+	if got := mock.Requests()[0].Temperature; got != nil {
+		t.Errorf("temperature = %v, want it not sent", *got)
+	}
+}
+
+func TestResponseFormat(t *testing.T) {
+	_, mock := llmEventsWith(t, blueprint.Agent{ResponseFormat: map[string]any{"type": "json_object"}},
+		llmtest.Response{Content: "{}"})
+	if got := string(mock.Requests()[0].ResponseFormat); got != `{"type":"json_object"}` {
+		t.Errorf("response_format = %s", got)
+	}
+	_, mock = llmEventsWith(t, blueprint.Agent{}, llmtest.Response{Content: "hi"})
+	if got := mock.Requests()[0].ResponseFormat; got != nil {
+		t.Errorf("response_format = %s, want it not sent", got)
+	}
+}
+
+func TestNoOutputLimit(t *testing.T) {
+	events, mock := llmEventsWith(t, blueprint.Agent{}, llmtest.Response{Content: "hi"})
+	if got := mock.Requests()[0].MaxTokens; got != nil {
+		t.Errorf("max_tokens = %d, want it not sent", *got)
+	}
+	if got := infos(events); len(got) != 0 {
+		t.Errorf("notes = %q", got)
+	}
+
+	events = llmEvents(t, llmtest.Response{Content: "on and", FinishReason: "length"})
+	if got := infos(events); len(got) != 1 || got[0] != "@a's reply was cut off (the model's own limit)" {
+		t.Errorf("notes = %q", got)
 	}
 }
 

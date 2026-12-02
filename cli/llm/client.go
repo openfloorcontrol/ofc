@@ -84,8 +84,12 @@ type Tool struct {
 type ChatRequest struct {
 	Model       string    `json:"model"`
 	Messages    []Message `json:"messages"`
-	Temperature float64   `json:"temperature"`
+	Temperature *float64  `json:"temperature,omitempty"`
 	Stream      bool      `json:"stream"`
+	MaxTokens   int       `json:"max_tokens,omitempty"`
+
+	ReasoningEffort string          `json:"reasoning_effort,omitempty"`
+	ResponseFormat  json.RawMessage `json:"response_format,omitempty"`
 	// StreamOptions asks for token usage, which a stream may otherwise
 	// leave out.
 	StreamOptions StreamOptions `json:"stream_options"`
@@ -160,19 +164,34 @@ type ChatResult struct {
 	Content   string
 	Reasoning string
 	ToolCalls []ToolCall
+	// FinishReason is why the model stopped, as the API reports it;
+	// empty if it didn't.
+	FinishReason string
 	// Usage is nil if the API didn't report any.
 	Usage *usage.Usage
 	// FirstToken is the time from the request to the first reasoning,
-	// content or tool call; nil if none arrived.
+	// content or tool call; nil if none arrived. Like Duration, it is of
+	// the last attempt.
 	FirstToken *time.Duration
+	Duration   time.Duration
+	// Attempts is how often the request was sent, and RetryTime the time
+	// from the first attempt to the start of the last.
+	Attempts  int
+	RetryTime time.Duration
 }
+
+// CutOff reports whether the reply ended at a token limit: MaxTokens, or
+// one of the model's own.
+func (r *ChatResult) CutOff() bool { return r.FinishReason == "length" }
 
 // StreamHandler receives the response as it arrives. Reasoning is delivered
 // separately from answer content so callers never have to unpick one from the
-// other; either callback may be nil.
+// other. OnRetry is called before the wait for another attempt. Any callback
+// may be nil.
 type StreamHandler struct {
 	OnToken   func(string)
 	OnThought func(string)
+	OnRetry   func(Retry)
 }
 
 // Client is an OpenAI-compatible API client
@@ -184,6 +203,23 @@ type Client struct {
 
 	// Thinking controls reasoning separation. The zero value means auto.
 	Thinking Thinking
+
+	// MaxTokens is where a reply is cut off; 0 sends no limit.
+	MaxTokens int
+
+	// Temperature is the sampling temperature; nil sends none, which
+	// leaves it to the model.
+	Temperature *float64
+
+	// ReasoningEffort is how much the model reasons, in the provider's
+	// terms; empty sends none.
+	ReasoningEffort string
+
+	// ResponseFormat is the JSON of the format replies must have, e.g.
+	// {"type": "json_object"}; nil sends none.
+	ResponseFormat json.RawMessage
+
+	sleep func(time.Duration) // time.Sleep, except in tests
 }
 
 // NewClient creates a new LLM client
@@ -191,6 +227,7 @@ func NewClient(endpoint string, key secret.Source) *Client {
 	return &Client{
 		Endpoint: strings.TrimSuffix(endpoint, "/"),
 		Key:      key,
+		sleep:    time.Sleep,
 	}
 }
 
@@ -244,48 +281,80 @@ func (c *Client) ListModels() ([]Model, error) {
 	return out.Data, nil
 }
 
-// ChatStream sends a chat request and streams the response. If the stream
-// breaks off, it returns what arrived together with the error.
-func (c *Client) ChatStream(model string, messages []Message, temperature float64, tools []Tool, h StreamHandler) (*ChatResult, error) {
+// ChatStream sends a chat request and streams the response, sending it
+// again if it is rate limited. The result is never nil: with an error, it
+// has what arrived, if anything, and the attempts made.
+func (c *Client) ChatStream(model string, messages []Message, tools []Tool, h StreamHandler) (*ChatResult, error) {
 	req := ChatRequest{
 		Model:       model,
 		Messages:    messages,
-		Temperature: temperature,
+		Temperature: c.Temperature,
 		Stream:      true,
+		MaxTokens:   c.MaxTokens,
 		Tools:       tools,
 
-		StreamOptions: StreamOptions{IncludeUsage: true},
+		ReasoningEffort: c.ReasoningEffort,
+		ResponseFormat:  c.ResponseFormat,
+		StreamOptions:   StreamOptions{IncludeUsage: true},
 	}
 
 	body, err := json.Marshal(req)
 	if err != nil {
-		return nil, err
+		return &ChatResult{}, err
 	}
 
+	start := time.Now()
+	for attempt := 1; ; attempt++ {
+		attemptStart := time.Now()
+		result, err := c.stream(body, h)
+		result.Attempts = attempt
+		result.Duration = time.Since(attemptStart)
+		result.RetryTime = attemptStart.Sub(start)
+		if err == nil {
+			return result, nil
+		}
+		wait, giveUp := retryWait(err, attempt)
+		if giveUp != nil {
+			return result, giveUp
+		}
+		if h.OnRetry != nil {
+			h.OnRetry(Retry{Attempt: attempt, Wait: wait, Err: err})
+		}
+		c.sleep(wait)
+	}
+}
+
+// stream sends a request body once and streams the response. The result
+// is never nil.
+func (c *Client) stream(body []byte, h StreamHandler) (*ChatResult, error) {
 	httpReq, err := http.NewRequest("POST", c.Endpoint+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return &ChatResult{}, err
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
 	if err := c.authorize(httpReq); err != nil {
-		return nil, err
+		return &ChatResult{}, err
 	}
 
 	start := time.Now()
 	resp, err := http.DefaultClient.Do(httpReq)
 	if err != nil {
-		return nil, err
+		return &ChatResult{}, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("API error %d: %s", resp.StatusCode, string(body))
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return &ChatResult{}, newRateLimitError(resp.Header, body)
+		}
+		return &ChatResult{}, fmt.Errorf("API error %d: %s", resp.StatusCode, string(body))
 	}
 
 	var tokens *usage.Usage
 	var firstToken *time.Duration
+	var finishReason string
 
 	// Parse SSE stream
 	var fullContent, fullReasoning strings.Builder
@@ -345,6 +414,10 @@ func (c *Client) ChatStream(model string, messages []Message, temperature float6
 
 		if len(chunk.Choices) > 0 {
 			delta := chunk.Choices[0].Delta
+
+			if r := chunk.Choices[0].FinishReason; r != "" {
+				finishReason = r
+			}
 
 			if firstToken == nil && (delta.Content != "" || delta.ReasoningContent != "" ||
 				delta.Reasoning != "" || len(delta.ToolCalls) > 0) {
@@ -411,5 +484,7 @@ func (c *Client) ChatStream(model string, messages []Message, temperature float6
 		ToolCalls:  resultToolCalls,
 		Usage:      tokens,
 		FirstToken: firstToken,
+
+		FinishReason: finishReason,
 	}, nil
 }

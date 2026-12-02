@@ -77,9 +77,26 @@ type AgentLabel struct {
 type ModelCall struct {
 	AgentID    string
 	Model      string
-	Duration   *time.Duration
+	Duration   *time.Duration // of the last attempt, as FirstToken
 	FirstToken *time.Duration // until the first reasoning, content or tool call; nil if none arrived
+	Attempts   int            // how often the request was sent; more than 1 if it was rate limited
+	RetryTime  *time.Duration // from the first attempt to the start of the last
 	Usage      *usage.Usage   // nil if unknown
+
+	// FinishReason is why the model stopped, as the API reports it
+	// ("stop", "tool_calls", "length" for a cut-off reply, …); empty if
+	// unknown.
+	FinishReason string
+}
+
+// ModelRetry is emitted when a request of an LLM agent was rate limited
+// and will be sent again.
+type ModelRetry struct {
+	AgentID string
+	Model   string
+	Attempt int            // the attempt that was rejected, from 1
+	Wait    *time.Duration // until the next one
+	Error   string
 }
 
 // FurnitureUpdated is emitted when a furniture's state may have changed (after a Call).
@@ -104,6 +121,7 @@ type TaggedEvent struct {
 // Seal the interface — only floor package types can implement Event.
 func (SystemInfo) eventMarker()       {}
 func (ModelCall) eventMarker()        {}
+func (ModelRetry) eventMarker()       {}
 func (TokenStreamed) eventMarker()    {}
 func (ThoughtStreamed) eventMarker()  {}
 func (ToolCallStarted) eventMarker()  {}

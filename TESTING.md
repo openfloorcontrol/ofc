@@ -44,10 +44,19 @@ so times sort as text. Durations are in milliseconds.
 
 | Event | Has | Covers |
 |---|---|---|
-| `model_call` | `model`, `duration_ms`, `first_token_ms`, `usage` | one request of an LLM agent to its model; `first_token_ms` is the time to the first reasoning, content or tool call |
+| `model_call` | `model`, `duration_ms`, `first_token_ms`, `attempts`, `retry_ms`, `finish_reason`, `usage` | one request of an LLM agent to its model; `first_token_ms` is the time to the first reasoning, content or tool call |
 | `tool_call_result` | `duration_ms` | one tool call |
 | `agent_finished` | `duration_ms`, `usage` | an agent's whole turn, also if it passes or fails |
-| `address_decided` | `duration_ms`, and `model`, `usage` if a model decided | one floor control decision with its retries |
+| `address_decided` | `duration_ms`, and `model`, `attempts`, `retry_ms`, `usage` if a model decided | one floor control decision with its retries |
+
+A rate-limited request (HTTP 429) is sent again, up to 5 times in all. The wait
+is the server's `extra_fields.retry_after_ms` (bifrost) or `Retry-After` header,
+else 2, 4, 8, 16 seconds, plus up to 20% at random. A server asking for more than
+60 seconds gets no retry. A `model_retry` event precedes each wait of an agent.
+In `model_call`, `attempts` is how often the request was sent, `retry_ms` the time
+before the last attempt, and the other fields are of the last attempt: rejected
+ones don't make `usage` unknown. `duration_ms` of `agent_finished` and
+`address_decided` includes the waits.
 
 `usage` has `input_tokens`, `output_tokens`, `total_tokens`, `cached_tokens` and
 `reasoning_tokens`. **`null` means unknown; 0 means the provider reported 0.**
