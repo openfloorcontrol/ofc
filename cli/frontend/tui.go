@@ -83,6 +83,11 @@ type tuiSystemMsg struct {
 	Text string
 }
 
+// tuiStatsMsg is the stats line of a finished turn.
+type tuiStatsMsg struct {
+	Text string
+}
+
 // --- Constructor ---
 
 // NewTUI creates a TUI frontend and its Bubble Tea model.
@@ -151,10 +156,32 @@ func (t *TUIFrontend) RunLoop(fl *floor.Floor, initialPrompt string) error {
 			sess.MainRoom.PostUserInput(floor.UserInput{Text: initialPrompt})
 		}
 
+		// The stats of finished turns, by room and agent, until the turn's
+		// message, pass or error is shown.
+		stats := map[string]string{}
+		showStats := func(roomID, agentID string) {
+			key := roomID + " " + agentID
+			line, ok := stats[key]
+			if !ok {
+				return
+			}
+			delete(stats, key)
+			if t.program != nil {
+				t.program.Send(tuiStatsMsg{Text: line})
+			}
+			t.out.Log("  %s\n", line)
+		}
+
 		for tagged := range events {
 			switch e := tagged.Event.(type) {
+			case floor.AgentFinished:
+				stats[tagged.RoomID+" "+e.AgentID] = turnStats(e)
+
 			case floor.MessagePosted:
 				t.logChatEvent(e)
+				if from := e.Message.From; from != "@user" && from != "@system" {
+					showStats(tagged.RoomID, from)
+				}
 
 			case floor.StreamEvent:
 				if t.program != nil {
@@ -167,12 +194,14 @@ func (t *TUIFrontend) RunLoop(fl *floor.Floor, initialPrompt string) error {
 					t.program.Send(tuiPassedMsg{AgentID: e.AgentID})
 				}
 				t.out.Log("[%s]: [PASS]\n", e.AgentID)
+				showStats(tagged.RoomID, e.AgentID)
 
 			case floor.AgentErrorEvent:
 				if t.program != nil {
 					t.program.Send(tuiErrorMsg{AgentID: e.AgentID, Err: e.Err})
 				}
 				t.out.Log("[ERROR from %s: %v]\n", e.AgentID, e.Err)
+				showStats(tagged.RoomID, e.AgentID)
 
 			case floor.AgentStarted:
 				if t.program != nil {
@@ -332,6 +361,13 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tuiSystemMsg:
 		m.appendContent(fmt.Sprintf("%s%s%s\n", Dim, msg.Text, Reset))
+		return m, nil
+
+	case tuiStatsMsg:
+		if !strings.HasSuffix(m.content.String(), "\n") {
+			m.appendContent("\n")
+		}
+		m.appendContent(fmt.Sprintf("%s  %s%s\n", Dim, msg.Text, Reset))
 		return m, nil
 
 	case tuiThinkingMsg:

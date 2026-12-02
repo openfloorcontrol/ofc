@@ -27,6 +27,10 @@ type CLIFrontend struct {
 	// next; it is printed when that arrives.
 	afterTool bool // tool output was the last thing streamed
 	midLine   bool // and it did not end in a newline
+
+	// stats holds the line for each finished turn, by room and agent,
+	// until the turn's message, pass or error is shown.
+	stats map[string]string
 }
 
 // NewCLI creates a CLI frontend with terminal output and optional log
@@ -129,11 +133,18 @@ func (f *CLIFrontend) RunLoop(client SessionClient, initial Prompt) error {
 		case floor.StreamEvent:
 			f.renderStream(e.Event, tagged.RoomID)
 
+		case floor.AgentFinished:
+			if f.stats == nil {
+				f.stats = map[string]string{}
+			}
+			f.stats[tagged.RoomID+" "+e.AgentID] = turnStats(e)
+
 		case floor.MessagePosted:
 			// An agent's streamed answer is complete: end its line, so
 			// what follows starts after an empty line.
 			if from := e.Message.From; from != "@user" && from != "@system" {
 				f.out.Print("\n")
+				f.printStats(tagged.RoomID, from)
 			}
 
 		case floor.AgentPassedEvent:
@@ -143,11 +154,13 @@ func (f *CLIFrontend) RunLoop(client SessionClient, initial Prompt) error {
 				label = tagged.RoomID + "/" + e.AgentID
 			}
 			f.out.Terminal("%s%s[%s]:%s [PASS]\n", Bold, f.agentColor(e.AgentID), label, Reset)
+			f.printStats(tagged.RoomID, e.AgentID)
 
 		case floor.AgentErrorEvent:
 			f.out.Terminal("\r\033[K")
 			f.out.AgentLabel(e.AgentID, f.agentColor(e.AgentID))
 			f.out.Print("[ERROR: %v]\n", e.Err)
+			f.printStats(tagged.RoomID, e.AgentID)
 
 		case floor.AgentStarted:
 			f.out.Print("\n")
@@ -346,6 +359,16 @@ func (f *CLIFrontend) endToolOutput() {
 		f.out.Print("\n")
 	}
 	f.out.Print("\n")
+}
+
+// printStats shows the stats of the agent's finished turn in the room, if
+// it has any.
+func (f *CLIFrontend) printStats(roomID, agentID string) {
+	key := roomID + " " + agentID
+	if line, ok := f.stats[key]; ok {
+		delete(f.stats, key)
+		f.out.Print("%s  %s%s\n", Dim, line, Reset)
+	}
 }
 
 // retryText says that a model request waits for its rate limit.
