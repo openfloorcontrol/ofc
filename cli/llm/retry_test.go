@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -122,6 +123,23 @@ func TestLongRateLimitIsNotRetried(t *testing.T) {
 		t.Errorf("60s: %v", err)
 	}
 	checkWaits(t, "60s", *waits, 60*time.Second)
+}
+
+// The duration counts from sending the request, as the times to the first
+// token and content do: fetching the key comes before.
+func TestDurationStartsWithTheRequest(t *testing.T) {
+	c, _, _ := limitedClient(t, 0, 0, "", "")
+	c.Key = func(context.Context) (string, error) {
+		time.Sleep(200 * time.Millisecond)
+		return "k", nil
+	}
+	res, err := chat(c, StreamHandler{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Duration >= 200*time.Millisecond || res.FirstContent == nil || *res.FirstContent > res.Duration {
+		t.Errorf("duration %v, first content %v", res.Duration, res.FirstContent)
+	}
 }
 
 func TestOtherErrorsAreNotRetried(t *testing.T) {

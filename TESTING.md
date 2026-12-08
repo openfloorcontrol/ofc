@@ -68,6 +68,12 @@ Counts are passed on as reported. Providers and agents differ in whether input
 tokens include cached ones, and an ACP agent may report only part of its turn.
 Requests to models always ask for usage (`stream_options.include_usage`).
 
+The times of `model_call` count from when ofc sends the request, and end when
+the reply's chunks arrive at ofc, so they include the network and any proxy on
+the way. A provider or gateway that holds back part of the reply and sends it at
+once (Anthropic models through bifrost send their reasoning right before the
+answer) moves them.
+
 A model that streams its reasoning has `first_token_ms` < `first_content_ms`;
 the difference is how long it reasoned. A model that doesn't stream it, or
 reasons unseen (as Gemini may, even with `reasoning_effort: none`), has both the

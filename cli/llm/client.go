@@ -176,7 +176,8 @@ type ChatResult struct {
 	// FirstContent is the time to the first content or tool call, not
 	// counting reasoning; nil if none arrived.
 	FirstContent *time.Duration
-	Duration     time.Duration
+	// Duration is from sending the request to the end of the reply.
+	Duration time.Duration
 	// Attempts is how often the request was sent, and RetryTime the time
 	// from the first attempt to the start of the last.
 	Attempts  int
@@ -311,7 +312,6 @@ func (c *Client) ChatStream(model string, messages []Message, tools []Tool, h St
 		attemptStart := time.Now()
 		result, err := c.stream(body, h)
 		result.Attempts = attempt
-		result.Duration = time.Since(attemptStart)
 		result.RetryTime = attemptStart.Sub(start)
 		if err == nil {
 			return result, nil
@@ -328,8 +328,9 @@ func (c *Client) ChatStream(model string, messages []Message, tools []Tool, h St
 }
 
 // stream sends a request body once and streams the response. The result
-// is never nil.
-func (c *Client) stream(body []byte, h StreamHandler) (*ChatResult, error) {
+// is never nil. Its Duration, FirstToken and FirstContent count from when
+// the request is sent; a request that wasn't sent has a Duration of 0.
+func (c *Client) stream(body []byte, h StreamHandler) (result *ChatResult, err error) {
 	httpReq, err := http.NewRequest("POST", c.Endpoint+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return &ChatResult{}, err
@@ -341,6 +342,7 @@ func (c *Client) stream(body []byte, h StreamHandler) (*ChatResult, error) {
 	}
 
 	start := time.Now()
+	defer func() { result.Duration = time.Since(start) }()
 	resp, err := http.DefaultClient.Do(httpReq)
 	if err != nil {
 		return &ChatResult{}, err
