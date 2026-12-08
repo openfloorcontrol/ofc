@@ -302,7 +302,7 @@ The `GET /api/v1/floors/{f}/sessions/:id/events` endpoint streams Server-Sent Ev
 | `tool_call_output` | `agent_id`, `id`, `output` | Incremental output from a running tool |
 | `tool_call_result` | `agent_id`, `id`, `title`, `arguments`, `output`, `duration_ms` | Tool call ended, successfully or not |
 | `model_retry` | `agent_id`, `model`, `attempt`, `wait_ms`, `error` | An LLM agent's request was rate limited and will be sent again after the wait |
-| `model_call` | `agent_id`, `model`, `duration_ms`, `first_token_ms`, `attempts`, `retry_ms`, `finish_reason`, `usage` | An LLM agent's request to its model ended; `finish_reason` is the provider's (`length`: cut off) |
+| `model_call` | `agent_id`, `model`, `duration_ms`, `first_token_ms`, `first_content_ms`, `attempts`, `retry_ms`, `finish_reason`, `usage` | An LLM agent's request to its model ended; `finish_reason` is the provider's (`length`: cut off) |
 | `agent_finished` | `agent_id`, `duration_ms`, `usage` | Agent's turn ended; its message, pass or error follows |
 | `message_posted` | `message` | Final message posted to chat (with `from`, `content`, `tool_interactions`, `attachments`) |
 

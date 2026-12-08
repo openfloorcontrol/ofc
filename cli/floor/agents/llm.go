@@ -84,13 +84,14 @@ func (a *LLMAgent) Run(ctx context.Context, turn floor.AgentTurn) error {
 				},
 			})
 		turn.Stream(floor.ModelCall{
-			AgentID:    a.agent.ID,
-			Model:      a.agent.Model,
-			Duration:   ptr(result.Duration),
-			FirstToken: result.FirstToken,
-			Attempts:   result.Attempts,
-			RetryTime:  ptr(result.RetryTime),
-			Usage:      result.Usage,
+			AgentID:      a.agent.ID,
+			Model:        a.agent.Model,
+			Duration:     ptr(result.Duration),
+			FirstToken:   result.FirstToken,
+			FirstContent: result.FirstContent,
+			Attempts:     result.Attempts,
+			RetryTime:    ptr(result.RetryTime),
+			Usage:        result.Usage,
 
 			FinishReason: result.FinishReason,
 		})

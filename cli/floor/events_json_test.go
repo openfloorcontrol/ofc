@@ -27,7 +27,7 @@ func TestParseEventJSONRoundTrip(t *testing.T) {
 		StreamEvent{Event: AgentLabel{AgentID: "@a"}},
 		StreamEvent{Event: FurnitureUpdated{Name: "tasks"}},
 		StreamEvent{Event: ModelCall{AgentID: "@a", Model: "m", Duration: ptr(2 * time.Second),
-			FirstToken: ptr(time.Second), Attempts: 2, RetryTime: ptr(3 * time.Second), FinishReason: "length",
+			FirstToken: ptr(time.Second), FirstContent: ptr(2 * time.Second), Attempts: 2, RetryTime: ptr(3 * time.Second), FinishReason: "length",
 			Usage: &usage.Usage{InputTokens: ptr(3), CachedTokens: ptr(0)}}},
 		StreamEvent{Event: ModelRetry{AgentID: "@a", Model: "m", Attempt: 1, Wait: ptr(3 * time.Second), Error: "API error 429"}},
 		StreamEvent{Event: ModelCall{AgentID: "@a", Model: "m", Duration: ptr(time.Second)}},
@@ -80,7 +80,7 @@ func TestEventJSONUnknowns(t *testing.T) {
 		want string
 	}{
 		{StreamEvent{Event: ModelCall{AgentID: "@a", Model: "m", Attempts: 1}},
-			`{"agent_id":"@a","attempts":1,"duration_ms":null,"finish_reason":null,"first_token_ms":null,"model":"m","retry_ms":null,"time":null,"type":"model_call","usage":null}`},
+			`{"agent_id":"@a","attempts":1,"duration_ms":null,"finish_reason":null,"first_content_ms":null,"first_token_ms":null,"model":"m","retry_ms":null,"time":null,"type":"model_call","usage":null}`},
 		{AgentFinished{AgentID: "@a", Usage: &usage.Usage{InputTokens: ptr(0)}},
 			`{"agent_id":"@a","duration_ms":null,"time":null,"type":"agent_finished","usage":{"input_tokens":0,"output_tokens":null,"total_tokens":null,"cached_tokens":null,"reasoning_tokens":null}}`},
 		{AddressDecided{Address: Address{Kind: AddressNobody}},

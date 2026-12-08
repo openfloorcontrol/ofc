@@ -173,7 +173,10 @@ type ChatResult struct {
 	// content or tool call; nil if none arrived. Like Duration, it is of
 	// the last attempt.
 	FirstToken *time.Duration
-	Duration   time.Duration
+	// FirstContent is the time to the first content or tool call, not
+	// counting reasoning; nil if none arrived.
+	FirstContent *time.Duration
+	Duration     time.Duration
 	// Attempts is how often the request was sent, and RetryTime the time
 	// from the first attempt to the start of the last.
 	Attempts  int
@@ -353,8 +356,15 @@ func (c *Client) stream(body []byte, h StreamHandler) (*ChatResult, error) {
 	}
 
 	var tokens *usage.Usage
-	var firstToken *time.Duration
+	var firstToken, firstContent *time.Duration
 	var finishReason string
+	// sawContent notes the time of the first content or tool call.
+	sawContent := func() {
+		if firstContent == nil {
+			d := time.Since(start)
+			firstContent = &d
+		}
+	}
 
 	// Parse SSE stream
 	var fullContent, fullReasoning strings.Builder
@@ -363,6 +373,7 @@ func (c *Client) stream(body []byte, h StreamHandler) (*ChatResult, error) {
 
 	thinking := c.Thinking.normalize()
 	onContent := func(s string) {
+		sawContent()
 		fullContent.WriteString(s)
 		if h.OnToken != nil {
 			h.OnToken(s)
@@ -390,6 +401,8 @@ func (c *Client) stream(body []byte, h StreamHandler) (*ChatResult, error) {
 				Reasoning:  fullReasoning.String(),
 				Usage:      tokens,
 				FirstToken: firstToken,
+
+				FirstContent: firstContent,
 			}, err
 		}
 
@@ -444,6 +457,9 @@ func (c *Client) stream(body []byte, h StreamHandler) (*ChatResult, error) {
 			}
 
 			// Handle tool calls
+			if len(delta.ToolCalls) > 0 {
+				sawContent()
+			}
 			for _, tc := range delta.ToolCalls {
 				if _, exists := toolCalls[tc.Index]; !exists {
 					toolCalls[tc.Index] = &ToolCall{
@@ -485,6 +501,7 @@ func (c *Client) stream(body []byte, h StreamHandler) (*ChatResult, error) {
 		Usage:      tokens,
 		FirstToken: firstToken,
 
+		FirstContent: firstContent,
 		FinishReason: finishReason,
 	}, nil
 }

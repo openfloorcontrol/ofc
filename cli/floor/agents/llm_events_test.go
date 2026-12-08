@@ -176,6 +176,35 @@ func TestModelCallEvents(t *testing.T) {
 	}
 }
 
+// The first content or tool call is timed apart from the first token,
+// which may be reasoning.
+func TestFirstContent(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		reply   llmtest.Response
+		content bool
+	}{
+		{"reasoning, then content", llmtest.Response{Reasoning: "hm", Content: "hi"}, true},
+		{"content only", llmtest.Response{Content: "hi"}, true},
+		{"tool call only", llmtest.Response{ToolCalls: []llmtest.Call{{Name: "tasks__list_tasks"}}}, true},
+		{"reasoning only, cut off", llmtest.Response{Reasoning: "hm", FinishReason: "length"}, false},
+	} {
+		script := []llmtest.Response{c.reply}
+		if len(c.reply.ToolCalls) > 0 {
+			script = append(script, llmtest.Response{Content: "done"})
+		}
+		call := streamed[floor.ModelCall](llmEvents(t, script...))[0]
+		switch {
+		case call.FirstToken == nil:
+			t.Errorf("%s: no first token", c.name)
+		case !c.content && call.FirstContent != nil:
+			t.Errorf("%s: first content = %v, want none", c.name, *call.FirstContent)
+		case c.content && (call.FirstContent == nil || *call.FirstContent < *call.FirstToken):
+			t.Errorf("%s: first content = %v, first token %v", c.name, call.FirstContent, *call.FirstToken)
+		}
+	}
+}
+
 func TestUsageUnknownIfNotReported(t *testing.T) {
 	events := llmEvents(t, llmtest.Response{Content: "hi"})
 	if calls := streamed[floor.ModelCall](events); len(calls) != 1 || calls[0].Usage != nil {

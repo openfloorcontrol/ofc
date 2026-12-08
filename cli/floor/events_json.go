@@ -101,15 +101,16 @@ func chatEventJSON(ev ChatEvent) map[string]interface{} {
 				finishReason = &se.FinishReason
 			}
 			return map[string]interface{}{
-				"type":           "model_call",
-				"finish_reason":  finishReason,
-				"agent_id":       se.AgentID,
-				"model":          se.Model,
-				"duration_ms":    durationMS(se.Duration),
-				"first_token_ms": durationMS(se.FirstToken),
-				"attempts":       se.Attempts,
-				"retry_ms":       durationMS(se.RetryTime),
-				"usage":          se.Usage,
+				"type":             "model_call",
+				"finish_reason":    finishReason,
+				"agent_id":         se.AgentID,
+				"model":            se.Model,
+				"duration_ms":      durationMS(se.Duration),
+				"first_token_ms":   durationMS(se.FirstToken),
+				"first_content_ms": durationMS(se.FirstContent),
+				"attempts":         se.Attempts,
+				"retry_ms":         durationMS(se.RetryTime),
+				"usage":            se.Usage,
 			}
 		case ModelRetry:
 			return map[string]interface{}{
@@ -205,17 +206,18 @@ type eventJSON struct {
 	Kind    string `json:"kind"`
 	Reason  string `json:"reason"`
 
-	Time         time.Time       `json:"time"`
-	Arguments    json.RawMessage `json:"arguments"`
-	Model        string          `json:"model"`
-	DurationMS   *float64        `json:"duration_ms"`
-	FirstTokenMS *float64        `json:"first_token_ms"`
-	Attempt      int             `json:"attempt"`
-	Attempts     int             `json:"attempts"`
-	WaitMS       *float64        `json:"wait_ms"`
-	RetryMS      *float64        `json:"retry_ms"`
-	FinishReason string          `json:"finish_reason"`
-	Usage        *usage.Usage    `json:"usage"`
+	Time           time.Time       `json:"time"`
+	Arguments      json.RawMessage `json:"arguments"`
+	Model          string          `json:"model"`
+	DurationMS     *float64        `json:"duration_ms"`
+	FirstTokenMS   *float64        `json:"first_token_ms"`
+	FirstContentMS *float64        `json:"first_content_ms"`
+	Attempt        int             `json:"attempt"`
+	Attempts       int             `json:"attempts"`
+	WaitMS         *float64        `json:"wait_ms"`
+	RetryMS        *float64        `json:"retry_ms"`
+	FinishReason   string          `json:"finish_reason"`
+	Usage          *usage.Usage    `json:"usage"`
 }
 
 // durationMS is d in milliseconds, to the microsecond; nil stays nil.
@@ -275,7 +277,7 @@ func ParseEventJSON(data []byte) (TaggedEvent, error) {
 		ev = StreamEvent{Event: AgentLabel{AgentID: j.AgentID}}
 	case "model_call":
 		ev = StreamEvent{Event: ModelCall{AgentID: j.AgentID, Model: j.Model,
-			Duration: parseMS(j.DurationMS), FirstToken: parseMS(j.FirstTokenMS),
+			Duration: parseMS(j.DurationMS), FirstToken: parseMS(j.FirstTokenMS), FirstContent: parseMS(j.FirstContentMS),
 			Attempts: j.Attempts, RetryTime: parseMS(j.RetryMS),
 			FinishReason: j.FinishReason, Usage: j.Usage}}
 	case "model_retry":

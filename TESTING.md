@@ -44,7 +44,7 @@ so times sort as text. Durations are in milliseconds.
 
 | Event | Has | Covers |
 |---|---|---|
-| `model_call` | `model`, `duration_ms`, `first_token_ms`, `attempts`, `retry_ms`, `finish_reason`, `usage` | one request of an LLM agent to its model; `first_token_ms` is the time to the first reasoning, content or tool call |
+| `model_call` | `model`, `duration_ms`, `first_token_ms`, `first_content_ms`, `attempts`, `retry_ms`, `finish_reason`, `usage` | one request of an LLM agent to its model; `first_token_ms` is the time to the first reasoning, content or tool call, `first_content_ms` to the first content or tool call |
 | `tool_call_result` | `duration_ms` | one tool call |
 | `agent_finished` | `duration_ms`, `usage` | an agent's whole turn, also if it passes or fails |
 | `address_decided` | `duration_ms`, and `model`, `attempts`, `retry_ms`, `usage` if a model decided | one floor control decision with its retries |
@@ -67,6 +67,14 @@ their parts is: a turn with one model call without `cached_tokens` has
 Counts are passed on as reported. Providers and agents differ in whether input
 tokens include cached ones, and an ACP agent may report only part of its turn.
 Requests to models always ask for usage (`stream_options.include_usage`).
+
+A model that streams its reasoning has `first_token_ms` < `first_content_ms`;
+the difference is how long it reasoned. A model that doesn't stream it, or
+reasons unseen (as Gemini may, even with `reasoning_effort: none`), has both the
+same, with the reasoning before them. Either way, the rate at which the visible
+output was written is `(output_tokens - reasoning_tokens) / (duration_ms -
+first_content_ms)`. `first_content_ms` is `null` if no content or tool call
+arrived, for example when a call was cut off while reasoning.
 
 `jq`'s `add` counts `null` as 0, so check for it when summing:
 

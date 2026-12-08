@@ -79,9 +79,13 @@ type ModelCall struct {
 	Model      string
 	Duration   *time.Duration // of the last attempt, as FirstToken
 	FirstToken *time.Duration // until the first reasoning, content or tool call; nil if none arrived
-	Attempts   int            // how often the request was sent; more than 1 if it was rate limited
-	RetryTime  *time.Duration // from the first attempt to the start of the last
-	Usage      *usage.Usage   // nil if unknown
+	// FirstContent is the time until the first content or tool call, not
+	// counting reasoning; nil if none arrived. It equals FirstToken when
+	// the model streams no reasoning, also when it reasons unseen.
+	FirstContent *time.Duration
+	Attempts     int            // how often the request was sent; more than 1 if it was rate limited
+	RetryTime    *time.Duration // from the first attempt to the start of the last
+	Usage        *usage.Usage   // nil if unknown
 
 	// FinishReason is why the model stopped, as the API reports it
 	// ("stop", "tool_calls", "length" for a cut-off reply, …); empty if
